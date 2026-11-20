@@ -24,4 +24,5 @@ A command that reads a prompt on stdin (or takes it as an argument), writes an a
 
 - Debate (claude, codex, kimi-k3:cloud; one rebuttal round; claude judging): **36 s**, consensus.
 - One-pager (same three agents, HTML): **6 min 13 s**. Codex's draft alone took 111 s.
+- Mock (claude, codex, kimi-k3:cloud): **8 min 9 s**; Kimi's draft took 333 s; every check passed without a fix pass.
 - Epic (claude, codex): **5 min 31 s**; `cadre apply --yes` created 1 epic, 3 features, 4 tasks and 3 dependencies.
