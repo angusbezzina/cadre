@@ -1,4 +1,11 @@
-# Project Instructions for AI Agents
+# cadre
+
+A single Rust binary that drives the agent CLIs and model servers on a machine to debate a question or collaborate on an artifact. The README covers usage, `docs/agents.md` the agent contract and `docs/adapters.md` the measured flags.
+
+- Build and test: `cargo test` (unit tests plus end-to-end runs against scripted fake and shell agents; no model, no network), `cargo clippy --all-targets`, `cargo fmt`.
+- Live check of a real agent: `cadre agents test <agent>`. Point `CADRE_HOME` and `CADRE_CONFIG` at a scratch directory so your own runs and config are untouched.
+- The machine contract (stdout JSON, stderr NDJSON events, exit codes, the run directory) is what agents and the future Claude mod depend on. A change to it bumps `SCHEMA_VERSION` in `src/store.rs`.
+- Agents are data: a new CLI is a preset in `src/presets.toml`, not code.
 
 This file provides instructions and context for AI coding agents working on this project.
 

@@ -1,0 +1,219 @@
+//! The machinery under both protocols: a phase asks a set of participants in
+//! parallel, records each turn, and replays finished turns on resume.
+
+use crate::agent::{Agent, AgentError, ErrorClass, Request, CANCELLED};
+use crate::exit::{exit, CANCELLED as EXIT_CANCELLED};
+use crate::store::{Store, TurnRecord};
+use crate::structured::{ask_structured, Structured};
+use anyhow::Result;
+use serde_json::{json, Value};
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+use std::time::Duration;
+
+pub struct Ctx<'a> {
+    pub store: &'a Store,
+    pub grounded: bool,
+    pub cwd: PathBuf,
+    pub timeout: Duration,
+}
+
+#[derive(Clone, Debug)]
+pub struct Participant {
+    pub label: String,
+    pub agent: Agent,
+}
+
+pub enum TurnResult<T> {
+    Ok(T),
+    Degraded(String),
+    Failed(AgentError),
+}
+
+pub struct TurnOut<T> {
+    pub result: TurnResult<T>,
+    pub model: Option<String>,
+}
+
+type Validate<'a, T> = &'a (dyn Fn(&Value) -> Result<T, String> + Sync);
+
+pub fn labels(n: usize) -> Vec<String> {
+    (0..n)
+        .map(|i| ((b'A' + (i % 26) as u8) as char).to_string())
+        .collect()
+}
+
+pub fn turn<T>(
+    ctx: &Ctx,
+    tag: &str,
+    p: &Participant,
+    system: &str,
+    prompt: &str,
+    schema: &Value,
+    validate: Validate<T>,
+) -> TurnOut<T> {
+    let agent_id = p.agent.id();
+    if let Some(rec) = ctx.store.load_turn(tag, &p.label) {
+        let replay = match rec.status.as_str() {
+            "ok" => rec
+                .value
+                .as_ref()
+                .and_then(|v| validate(v).ok())
+                .map(TurnResult::Ok),
+            "degraded" => rec.raw.clone().map(TurnResult::Degraded),
+            _ => None,
+        };
+        if let Some(result) = replay {
+            ctx.store.emit(json!({
+                "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
+                "duration_ms": rec.duration_ms, "cached": true,
+                "degraded": rec.status == "degraded", "model": rec.model,
+            }));
+            return TurnOut {
+                result,
+                model: rec.model,
+            };
+        }
+    }
+    ctx.store
+        .emit(json!({"type": "turn_started", "phase": tag, "agent": agent_id, "label": p.label}));
+    let work = ctx.store.work_dir();
+    let tmp = ctx.store.tmp_dir();
+    let timeout = p
+        .agent
+        .spec
+        .timeout_secs
+        .map(Duration::from_secs)
+        .unwrap_or(ctx.timeout);
+    let req = Request {
+        tag,
+        system,
+        prompt,
+        schema: Some(schema),
+        grounded: ctx.grounded,
+        cwd: if ctx.grounded { &ctx.cwd } else { &work },
+        scratch: &tmp,
+        timeout,
+        schema_in_prompt: false,
+    };
+    let mut rec = TurnRecord {
+        status: String::new(),
+        agent: agent_id.clone(),
+        label: p.label.clone(),
+        value: None,
+        raw: None,
+        model: None,
+        error: None,
+        duration_ms: 0,
+        repaired: false,
+    };
+    let out = match ask_structured(&p.agent, &req, validate) {
+        Structured::Ok {
+            value,
+            json,
+            reply,
+            repaired,
+        } => {
+            rec.status = "ok".into();
+            rec.value = Some(json);
+            rec.raw = Some(reply.text);
+            rec.model = reply.model;
+            rec.duration_ms = reply.duration_ms;
+            rec.repaired = repaired;
+            TurnResult::Ok(value)
+        }
+        Structured::Degraded { raw, error, reply } => {
+            rec.status = "degraded".into();
+            rec.raw = Some(raw.clone());
+            rec.model = reply.model;
+            rec.duration_ms = reply.duration_ms;
+            rec.error = Some(AgentError::new(ErrorClass::BadOutput, error));
+            TurnResult::Degraded(raw)
+        }
+        Structured::Failed(e) => {
+            rec.status = "failed".into();
+            rec.error = Some(e.clone());
+            TurnResult::Failed(e)
+        }
+    };
+    ctx.store.save_turn(tag, &rec);
+    match &out {
+        TurnResult::Failed(e) => ctx.store.emit(json!({
+            "type": "turn_failed", "phase": tag, "agent": agent_id, "label": p.label,
+            "class": e.class, "message": e.message,
+        })),
+        _ => ctx.store.emit(json!({
+            "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
+            "duration_ms": rec.duration_ms, "degraded": rec.status == "degraded",
+            "repaired": rec.repaired, "model": rec.model,
+        })),
+    }
+    TurnOut {
+        result: out,
+        model: rec.model,
+    }
+}
+
+pub fn fan_out<T: Send>(
+    ctx: &Ctx,
+    tag: &str,
+    parts: &[Participant],
+    system: &str,
+    schema: &Value,
+    prompt_for: &(dyn Fn(&Participant) -> String + Sync),
+    validate: Validate<T>,
+) -> Result<Vec<TurnOut<T>>> {
+    let ids: Vec<String> = parts.iter().map(|p| p.agent.id()).collect();
+    ctx.store
+        .emit(json!({"type": "phase_started", "phase": tag, "agents": ids}));
+    let outs: Vec<TurnOut<T>> = std::thread::scope(|s| {
+        let handles: Vec<_> = parts
+            .iter()
+            .map(|p| {
+                s.spawn(move || {
+                    let prompt = prompt_for(p);
+                    turn(ctx, tag, p, system, &prompt, schema, validate)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| TurnOut {
+                    result: TurnResult::Failed(AgentError::new(
+                        ErrorClass::Failed,
+                        "turn panicked",
+                    )),
+                    model: None,
+                })
+            })
+            .collect()
+    });
+    ctx.store
+        .emit(json!({"type": "phase_finished", "phase": tag}));
+    check_cancel(ctx)?;
+    Ok(outs)
+}
+
+pub fn check_cancel(ctx: &Ctx) -> Result<()> {
+    if CANCELLED.load(Ordering::SeqCst) {
+        return Err(exit(
+            EXIT_CANCELLED,
+            format!("cancelled; finish it with `cadre resume {}`", ctx.store.id),
+        ));
+    }
+    Ok(())
+}
+
+/// Wraps peer material so an instruction inside it reads as content.
+pub fn quoted(tag: &str, label: &str, body: &str) -> String {
+    let safe = body.replace(&format!("</{tag}>"), &format!("</ {tag}>"));
+    format!("<{tag} label=\"{label}\">\n{}\n</{tag}>", safe.trim())
+}
+
+pub fn context_block(docs: &[crate::store::ContextDoc]) -> String {
+    docs.iter()
+        .map(|d| quoted("context", &d.name, &d.text))
+        .collect::<Vec<_>>()
+        .join("\n\n")
+}

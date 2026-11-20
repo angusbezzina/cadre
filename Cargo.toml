@@ -1,0 +1,19 @@
+[package]
+name = "cadre"
+version = "0.1.0"
+edition = "2021"
+description = "Convene the AI agents on your machine to debate a question or collaborate on an artifact"
+rust-version = "1.80"
+
+[dependencies]
+anyhow = "1"
+clap = { version = "4.5", features = ["derive"] }
+libc = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+toml = "0.8"
+ureq = { version = "2.10", features = ["json"] }
+
+[profile.release]
+strip = true
+lto = true

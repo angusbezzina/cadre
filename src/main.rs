@@ -1,0 +1,891 @@
+mod agent;
+mod collab;
+mod config;
+mod debate;
+mod discover;
+mod engine;
+mod exit;
+mod prime;
+mod recipes;
+mod schema;
+mod store;
+mod structured;
+mod usage;
+mod util;
+
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand, ValueEnum};
+use config::{set_top_level, toml_list, Config, Format};
+use exit::{exit, NO_AGENTS, USAGE};
+use serde_json::{json, Value};
+use std::io::{IsTerminal, Read};
+use std::path::PathBuf;
+use store::{CollabInputs, ContextDoc, DebateInputs, RunInputs, Store};
+
+#[derive(Parser)]
+#[command(
+    name = "cadre",
+    version,
+    about = "Convene the AI agents on your machine to debate a question or collaborate on an artifact.",
+    after_help = "Start here: `cadre agents`, then `cadre debate \"<question>\"`. For agents: `cadre prime`."
+)]
+struct Cli {
+    /// One JSON object on stdout, NDJSON progress events on stderr
+    #[arg(long, global = true)]
+    json: bool,
+    #[command(subcommand)]
+    cmd: Cmd,
+}
+
+#[derive(Subcommand)]
+enum Cmd {
+    /// List agents, set the roster or judge, or test one agent
+    #[command(
+        after_help = "Examples:\n  cadre agents\n  cadre agents use claude codex ollama:glm-4.7-flash\n  cadre agents judge panel\n  cadre agents test codex\n  cadre agents rank"
+    )]
+    Agents {
+        #[command(subcommand)]
+        sub: Option<AgentsCmd>,
+    },
+    /// Debate a question; returns the winner, its model, the rationale and the logic
+    #[command(
+        after_help = "Examples:\n  cadre debate \"Monorepo or polyrepo for three services?\"\n  cadre debate - --agents claude,codex --rounds 2 --json < question.md"
+    )]
+    Debate(DebateArgs),
+    /// Collaborate on an artifact: onepager, mock or epic
+    #[command(
+        after_help = "Examples:\n  cadre collab onepager \"Spike: passkeys for sign-in\" --format html --out .\n  cadre collab onepager \"...\" --template ~/templates/spike.html\n  cadre collab mock \"Billing settings with a danger zone\" --out .\n  cadre collab epic \"Offline mode\" && cadre apply last --yes"
+    )]
+    Collab(CollabArgs),
+    /// Create a collab epic's issues with bd (prints the plan unless --yes)
+    Apply {
+        /// Run id, a prefix of one, or `last`
+        run: String,
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show a finished run's result; re-render a one-pager with --format or --template
+    Show {
+        run: String,
+        #[arg(long)]
+        format: Option<Format>,
+        #[arg(long)]
+        template: Option<PathBuf>,
+        #[arg(long)]
+        out: Option<PathBuf>,
+    },
+    /// Finish an interrupted run without repeating finished turns
+    Resume { run: String },
+    /// List recent runs
+    Runs {
+        #[arg(long, default_value_t = 20)]
+        limit: usize,
+    },
+    /// Print a JSON Schema for cadre's output
+    Schema { name: SchemaName },
+    /// A short usage guide for agents (hooks, skills, system prompts)
+    Prime,
+    /// Write a starting config with the detected roster and judge
+    Init {
+        #[arg(long)]
+        force: bool,
+    },
+    /// Explain every agent that is not usable, and the fix
+    Doctor,
+}
+
+#[derive(Subcommand)]
+enum AgentsCmd {
+    /// Set the roster used when --agents is not given
+    Use { agents: Vec<String> },
+    /// Set the default judge: an agent, or `panel` (every participant judges, none scores itself)
+    Judge { judge: String },
+    /// Run the conformance checks against one agent (makes three small calls)
+    Test { agent: String },
+    /// Rank installed agents by sessions in the last 30 days
+    Rank,
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum SchemaName {
+    Verdict,
+    Collab,
+    Event,
+}
+
+#[derive(Args)]
+struct Common {
+    /// Agents to convene, comma-separated (agent or agent:model)
+    #[arg(long, value_delimiter = ',')]
+    agents: Vec<String>,
+    /// Let agents read the current directory (read-only)
+    #[arg(long)]
+    grounded: bool,
+    /// A file to give every agent as material (repeatable)
+    #[arg(long = "context")]
+    context: Vec<PathBuf>,
+    /// Seconds each turn may take
+    #[arg(long)]
+    timeout: Option<u64>,
+}
+
+#[derive(Args)]
+struct DebateArgs {
+    /// The question; `-` or nothing reads it from stdin
+    question: Option<String>,
+    #[command(flatten)]
+    common: Common,
+    /// Rebuttal rounds after the openings
+    #[arg(long)]
+    rounds: Option<u32>,
+    /// Judge: an agent, or `panel`. Default: your configured judge, else your most-used agent
+    #[arg(long)]
+    judge: Option<String>,
+}
+
+#[derive(Args)]
+struct CollabArgs {
+    /// onepager, mock or epic
+    recipe: String,
+    /// The brief; `-` or nothing reads it from stdin
+    brief: Option<String>,
+    #[command(flatten)]
+    common: Common,
+    /// The agent that merges the drafts (default: first in the roster)
+    #[arg(long)]
+    lead: Option<String>,
+    /// One-pager format
+    #[arg(long)]
+    format: Option<Format>,
+    /// Render the one-pager into your own HTML template
+    #[arg(long)]
+    template: Option<PathBuf>,
+    /// Also copy the files here
+    #[arg(long)]
+    out: Option<PathBuf>,
+}
+
+fn main() {
+    let cli = Cli::parse();
+    agent::install_signal_handlers();
+    let json = cli.json || std::env::var("CADRE_JSON").as_deref() == Ok("1");
+    let code = match run(cli.cmd, json) {
+        Ok(c) => c,
+        Err(e) => {
+            let (code, msg) = exit::classify(&e);
+            if json {
+                println!(
+                    "{}",
+                    json!({"schemaVersion": store::SCHEMA_VERSION, "error": {"code": code, "message": msg}})
+                );
+            } else {
+                eprintln!("cadre: {msg}");
+            }
+            code
+        }
+    };
+    std::process::exit(code);
+}
+
+fn print(v: &Value, json: bool, human: impl FnOnce()) {
+    if json {
+        println!("{}", serde_json::to_string_pretty(v).unwrap_or_default());
+    } else {
+        human();
+    }
+}
+
+fn run(cmd: Cmd, json: bool) -> Result<i32> {
+    match cmd {
+        Cmd::Agents { sub } => cmd_agents(sub, json),
+        Cmd::Doctor => cmd_doctor(json),
+        Cmd::Debate(a) => cmd_debate(a, json),
+        Cmd::Collab(a) => cmd_collab(a, json),
+        Cmd::Apply { run, yes } => {
+            let dir = store::resolve(&run)?;
+            let cwd = std::env::current_dir()?;
+            let v = recipes::epic::apply(&dir, yes, &cwd)?;
+            print(&v, json, || {
+                if yes {
+                    println!(
+                        "Created epic {} with {} features and {} tasks in {}",
+                        v["epic_id"].as_str().unwrap_or(""),
+                        v["features"],
+                        v["tasks"],
+                        cwd.display()
+                    );
+                } else {
+                    println!(
+                        "Would create epic \"{}\" with {} features, {} tasks and {} dependencies in {}.\nRun again with --yes to create it.",
+                        v["epic"].as_str().unwrap_or(""),
+                        v["features"],
+                        v["tasks"],
+                        v["dependencies"],
+                        cwd.display()
+                    );
+                }
+            });
+            Ok(0)
+        }
+        Cmd::Show {
+            run,
+            format,
+            template,
+            out,
+        } => cmd_show(&run, format, template, out, json),
+        Cmd::Resume { run } => cmd_resume(&run, json),
+        Cmd::Runs { limit } => cmd_runs(limit, json),
+        Cmd::Schema { name } => {
+            println!("{}", serde_json::to_string_pretty(&output_schema(name))?);
+            Ok(0)
+        }
+        Cmd::Prime => {
+            print!("{}", prime::PRIME);
+            Ok(0)
+        }
+        Cmd::Init { force } => cmd_init(force, json),
+    }
+}
+
+fn guard_depth() -> Result<()> {
+    if std::env::var("CADRE_DEPTH")
+        .map(|d| d != "0" && !d.is_empty())
+        .unwrap_or(false)
+    {
+        return Err(exit(USAGE, "cadre is already running above this process (CADRE_DEPTH is set); a nested run is refused"));
+    }
+    Ok(())
+}
+
+fn read_input(arg: Option<String>, what: &str) -> Result<String> {
+    let text = match arg.as_deref() {
+        Some("-") | None => {
+            if std::io::stdin().is_terminal() {
+                return Err(exit(
+                    USAGE,
+                    format!("give the {what} as an argument, or pipe it on stdin"),
+                ));
+            }
+            let mut s = String::new();
+            std::io::stdin().read_to_string(&mut s)?;
+            s
+        }
+        Some(s) => s.to_string(),
+    };
+    if text.trim().is_empty() {
+        return Err(exit(USAGE, format!("the {what} is empty")));
+    }
+    Ok(text.trim().to_string())
+}
+
+fn read_context(paths: &[PathBuf]) -> Result<Vec<ContextDoc>> {
+    paths
+        .iter()
+        .map(|p| {
+            let text = std::fs::read_to_string(p)
+                .with_context(|| format!("reading context {}", p.display()))?;
+            Ok(ContextDoc {
+                name: p
+                    .file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_default(),
+                text: util::truncate(&text, 100_000),
+            })
+        })
+        .collect()
+}
+
+fn resolve_roster(cfg: &Config, flag: &[String]) -> Result<(Vec<String>, &'static str)> {
+    let (roster, source) = if !flag.is_empty() {
+        (flag.to_vec(), "--agents")
+    } else if let Some(r) = &cfg.roster {
+        (r.clone(), "configured roster")
+    } else {
+        (discover::auto_roster(cfg), "detected")
+    };
+    for id in &roster {
+        cfg.agent(id)?;
+    }
+    if roster.len() < 2 {
+        return Err(exit(
+            NO_AGENTS,
+            format!(
+                "need at least two agents; the {source} has {}. Run `cadre agents` to see what is installed, then `cadre agents use <a> <b>`",
+                if roster.is_empty() { "none".to_string() } else { roster.join(", ") }
+            ),
+        ));
+    }
+    Ok((roster, source))
+}
+
+fn cmd_debate(a: DebateArgs, json: bool) -> Result<i32> {
+    guard_depth()?;
+    let cfg = Config::load()?;
+    let question = read_input(a.question, "question")?;
+    let (roster, _) = resolve_roster(&cfg, &a.common.agents)?;
+    let (judge, judge_source) = usage::resolve_judge(&cfg, a.judge, &roster);
+    if judge != "panel" {
+        cfg.agent(&judge)?;
+    }
+    let inputs = DebateInputs {
+        question,
+        context: read_context(&a.common.context)?,
+        agents: roster,
+        rounds: a.rounds.unwrap_or(cfg.rounds),
+        judge,
+        judge_source,
+        grounded: a.common.grounded,
+        cwd: std::env::current_dir()?,
+        timeout_secs: a.common.timeout.unwrap_or(cfg.timeout_secs),
+    };
+    let store = Store::create(&RunInputs::Debate(inputs.clone()), json)?;
+    finish_debate(&cfg, &store, &inputs, json)
+}
+
+fn finish_debate(cfg: &Config, store: &Store, inputs: &DebateInputs, json: bool) -> Result<i32> {
+    let (verdict, code) = debate::run(cfg, store, inputs)?;
+    let v = serde_json::to_value(&verdict)?;
+    store.save_result(&v)?;
+    print(&v, json, || {
+        eprintln!();
+        debate::print_human(&verdict)
+    });
+    Ok(code)
+}
+
+fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
+    guard_depth()?;
+    let cfg = Config::load()?;
+    let recipe = recipes::get(&a.recipe).ok_or_else(|| {
+        exit(
+            USAGE,
+            format!(
+                "unknown recipe `{}`; choose one of: {}",
+                a.recipe,
+                recipes::NAMES.join(", ")
+            ),
+        )
+    })?;
+    let template = a.template.or_else(|| {
+        if recipe.name() == "onepager" {
+            cfg.template.clone()
+        } else {
+            None
+        }
+    });
+    if let Some(t) = &template {
+        let text = std::fs::read_to_string(t)
+            .with_context(|| format!("reading template {}", t.display()))?;
+        recipes::onepager::check_template(&text)
+            .map_err(|e| exit(USAGE, format!("{}: {e}", t.display())))?;
+    }
+    let format = if template.is_some() {
+        Format::Html
+    } else {
+        a.format.unwrap_or(cfg.format)
+    };
+    let brief = read_input(a.brief, "brief")?;
+    let (roster, _) = resolve_roster(&cfg, &a.common.agents)?;
+    let lead = a
+        .lead
+        .or(cfg.lead.clone())
+        .filter(|l| roster.contains(l))
+        .unwrap_or_else(|| roster[0].clone());
+    let inputs = CollabInputs {
+        recipe: recipe.name().into(),
+        brief,
+        context: read_context(&a.common.context)?,
+        agents: roster,
+        lead,
+        grounded: a.common.grounded,
+        cwd: std::env::current_dir()?,
+        timeout_secs: a.common.timeout.unwrap_or(cfg.timeout_secs),
+        format,
+        template: template.map(|t| std::fs::canonicalize(&t).unwrap_or(t)),
+        out: a
+            .out
+            .map(|o| std::env::current_dir().map(|c| c.join(&o)).unwrap_or(o)),
+    };
+    let store = Store::create(&RunInputs::Collab(inputs.clone()), json)?;
+    finish_collab(&cfg, &store, &inputs, json)
+}
+
+fn finish_collab(cfg: &Config, store: &Store, inputs: &CollabInputs, json: bool) -> Result<i32> {
+    let (result, code) = collab::run(cfg, store, inputs)?;
+    let v = serde_json::to_value(&result)?;
+    store.save_result(&v)?;
+    print(&v, json, || {
+        eprintln!();
+        collab::print_human(&result)
+    });
+    Ok(code)
+}
+
+fn cmd_resume(run: &str, json: bool) -> Result<i32> {
+    guard_depth()?;
+    let cfg = Config::load()?;
+    let store = Store::open(run, json)?;
+    store.note("resuming; finished turns are replayed from disk");
+    match store.inputs()? {
+        RunInputs::Debate(i) => finish_debate(&cfg, &store, &i, json),
+        RunInputs::Collab(i) => finish_collab(&cfg, &store, &i, json),
+    }
+}
+
+fn cmd_show(
+    run: &str,
+    format: Option<Format>,
+    template: Option<PathBuf>,
+    out: Option<PathBuf>,
+    json: bool,
+) -> Result<i32> {
+    let dir = store::resolve(run)?;
+    let text = std::fs::read_to_string(dir.join("result.json")).map_err(|_| {
+        exit(
+            USAGE,
+            format!(
+                "run {} has no result yet; `cadre resume {run}` finishes it",
+                dir.display()
+            ),
+        )
+    })?;
+    let v: Value = serde_json::from_str(&text)?;
+    if format.is_some() || template.is_some() {
+        if v["recipe"] != "onepager" {
+            return Err(exit(
+                USAGE,
+                "--format and --template apply to one-pager runs",
+            ));
+        }
+        if let Some(t) = &template {
+            let tt = std::fs::read_to_string(t)?;
+            recipes::onepager::check_template(&tt).map_err(|e| exit(USAGE, e))?;
+        }
+        let content: Value = serde_json::from_str(&std::fs::read_to_string(
+            dir.join("out").join("content.json"),
+        )?)?;
+        let agents: Vec<String> = v["participants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| !p["draft"].as_str().unwrap_or("").starts_with("failed"))
+            .filter_map(|p| p["agent"].as_str().map(String::from))
+            .collect();
+        let opts = recipes::EmitOpts {
+            format: format.unwrap_or(Format::Html),
+            template,
+            date: util::long_date(),
+            agents,
+        };
+        let dest = out.unwrap_or_else(|| dir.join("out"));
+        std::fs::create_dir_all(&dest)?;
+        let files = recipes::get("onepager")
+            .expect("built-in")
+            .emit(&content, &dest, &opts)?;
+        let r = json!({"schemaVersion": store::SCHEMA_VERSION, "files": files});
+        print(&r, json, || {
+            for f in &files {
+                println!("{}", f.display());
+            }
+        });
+        return Ok(0);
+    }
+    print(&v, json, || match v["kind"].as_str() {
+        Some("debate") => {
+            if let Ok(verdict) = serde_json::from_value::<debate::Verdict>(v.clone()) {
+                debate::print_human(&verdict)
+            }
+        }
+        Some("collab") => {
+            if let Ok(r) = serde_json::from_value::<collab::CollabResult>(v.clone()) {
+                collab::print_human(&r)
+            }
+        }
+        _ => println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default()),
+    });
+    Ok(0)
+}
+
+fn cmd_runs(limit: usize, json: bool) -> Result<i32> {
+    let mut ids: Vec<String> = std::fs::read_dir(store::runs_dir())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    ids.reverse();
+    ids.truncate(limit);
+    let rows: Vec<Value> = ids
+        .iter()
+        .map(|id| {
+            let dir = store::runs_dir().join(id);
+            let run: Value = std::fs::read_to_string(dir.join("run.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
+            let result: Option<Value> = std::fs::read_to_string(dir.join("result.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
+            let i = &run["inputs"];
+            let subject = i["question"].as_str().or(i["brief"].as_str()).unwrap_or("");
+            let summary = result.as_ref().map(|r| match r["kind"].as_str() {
+                Some("debate") => r["winner"]["agent"].as_str().map(|a| format!("winner {a}")).unwrap_or_else(|| r["outcome"].as_str().unwrap_or("").to_string()),
+                _ => r["files"].as_array().map(|f| format!("{} files", f.len())).unwrap_or_default(),
+            });
+            json!({"id": id, "kind": i["kind"], "recipe": i["recipe"], "subject": subject, "finished": result.is_some(), "summary": summary})
+        })
+        .collect();
+    let v = json!({"schemaVersion": store::SCHEMA_VERSION, "runs": rows});
+    print(&v, json, || {
+        if rows.is_empty() {
+            println!("No runs yet.");
+        }
+        for r in &rows {
+            let kind = match r["recipe"].as_str() {
+                Some(rc) => format!("collab {rc}"),
+                None => r["kind"].as_str().unwrap_or("").to_string(),
+            };
+            println!(
+                "{}  {:<16} {:<22} {}",
+                r["id"].as_str().unwrap_or(""),
+                kind,
+                r["summary"].as_str().unwrap_or("unfinished"),
+                util::truncate(
+                    r["subject"]
+                        .as_str()
+                        .unwrap_or("")
+                        .lines()
+                        .next()
+                        .unwrap_or(""),
+                    60
+                )
+            );
+        }
+    });
+    Ok(0)
+}
+
+fn cmd_agents(sub: Option<AgentsCmd>, json: bool) -> Result<i32> {
+    let cfg = Config::load()?;
+    match sub {
+        None => {
+            let mut st = discover::all(&cfg, true);
+            st.sort_by_key(|s| (!s.usable, s.name.clone()));
+            let roster = cfg
+                .roster
+                .clone()
+                .unwrap_or_else(|| discover::auto_roster(&cfg));
+            let (judge, source) = if roster.is_empty() {
+                (String::new(), String::new())
+            } else {
+                usage::resolve_judge(&cfg, None, &roster)
+            };
+            let v = json!({
+                "schemaVersion": store::SCHEMA_VERSION, "agents": st, "roster": roster,
+                "roster_source": if cfg.roster.is_some() { "config" } else { "detected" },
+                "judge": judge, "judge_source": source, "config": cfg.user_path,
+            });
+            print(&v, json, || {
+                for s in &st {
+                    let mark = if s.usable { "✓" } else { "·" };
+                    let mut line = format!(
+                        "{mark} {:<11} {}",
+                        s.name,
+                        s.version.clone().unwrap_or_default()
+                    );
+                    if let Some(n) = s.recent_sessions {
+                        line.push_str(&format!("  ({n} sessions in 30 days)"));
+                    }
+                    println!("{line}");
+                    if !s.models.is_empty() {
+                        println!("    models: {}", s.models.join(", "));
+                    }
+                    if s.usable && s.needs_model {
+                        println!("    use as {}:<model>", s.name);
+                    }
+                    if let Some(r) = &s.reason {
+                        println!(
+                            "    {r}{}",
+                            s.fix
+                                .as_ref()
+                                .map(|f| format!(" — {f}"))
+                                .unwrap_or_default()
+                        );
+                    }
+                }
+                println!(
+                    "\nRoster ({}): {}",
+                    if cfg.roster.is_some() {
+                        "configured"
+                    } else {
+                        "detected"
+                    },
+                    if roster.is_empty() {
+                        "none".into()
+                    } else {
+                        roster.join(", ")
+                    }
+                );
+                if !judge.is_empty() {
+                    println!("Judge: {judge} — {source}");
+                }
+                println!("Config: {}", cfg.user_path.display());
+            });
+            Ok(0)
+        }
+        Some(AgentsCmd::Use { agents }) => {
+            let agents: Vec<String> = agents.iter().flat_map(|a| config::split_list(a)).collect();
+            for a in &agents {
+                cfg.agent(a)?;
+            }
+            if agents.len() < 2 {
+                return Err(exit(USAGE, "a roster needs at least two agents"));
+            }
+            set_top_level(&cfg.user_path, "roster", &toml_list(&agents))?;
+            print(
+                &json!({"schemaVersion": store::SCHEMA_VERSION, "roster": agents}),
+                json,
+                || println!("Roster: {}", agents.join(", ")),
+            );
+            Ok(0)
+        }
+        Some(AgentsCmd::Judge { judge }) => {
+            if judge != "panel" {
+                cfg.agent(&judge)?;
+            }
+            set_top_level(
+                &cfg.user_path,
+                "judge",
+                &toml::Value::String(judge.clone()).to_string(),
+            )?;
+            print(
+                &json!({"schemaVersion": store::SCHEMA_VERSION, "judge": judge}),
+                json,
+                || println!("Judge: {judge}"),
+            );
+            Ok(0)
+        }
+        Some(AgentsCmd::Test { agent }) => {
+            let a = cfg.agent(&agent)?;
+            let scratch = store::root().join("test").join(util::hex(6));
+            if !json {
+                eprintln!("Testing {} (three small calls)…", a.id());
+            }
+            let report = discover::test(
+                &a,
+                std::time::Duration::from_secs(cfg.timeout_secs.min(300)),
+                &scratch,
+            );
+            let _ = std::fs::remove_dir_all(&scratch);
+            let v = serde_json::to_value(&report)?;
+            print(&v, json, || {
+                for c in &report.checks {
+                    println!(
+                        "{} {:<34} {:>6.1}s  {}",
+                        if c.pass { "✓" } else { "✗" },
+                        c.name,
+                        c.duration_ms as f64 / 1000.0,
+                        c.detail
+                    );
+                }
+                println!(
+                    "\n{} {}{}",
+                    report.agent,
+                    if report.passed { "passes" } else { "fails" },
+                    report
+                        .model
+                        .as_ref()
+                        .map(|m| format!(" (model {m})"))
+                        .unwrap_or_default()
+                );
+            });
+            Ok(if report.passed { 0 } else { exit::FAILED })
+        }
+        Some(AgentsCmd::Rank) => {
+            let r = usage::rank(&cfg);
+            let v = json!({"schemaVersion": store::SCHEMA_VERSION, "window_days": 30, "ranking": r.iter().map(|(a, n)| json!({"agent": a, "sessions": n})).collect::<Vec<_>>()});
+            print(&v, json, || {
+                if r.is_empty() {
+                    println!("No session history found for any installed agent.");
+                }
+                for (a, n) in &r {
+                    println!("{a:<11} {n} sessions in the last 30 days");
+                }
+            });
+            Ok(0)
+        }
+    }
+}
+
+fn cmd_doctor(json: bool) -> Result<i32> {
+    let cfg = Config::load()?;
+    let st = discover::all(&cfg, false);
+    let problems: Vec<&discover::Status> = st
+        .iter()
+        .filter(|s| !s.usable || !s.verified_preset)
+        .collect();
+    let roster = cfg
+        .roster
+        .clone()
+        .unwrap_or_else(|| discover::auto_roster(&cfg));
+    let v = json!({"schemaVersion": store::SCHEMA_VERSION, "usable": st.iter().filter(|s| s.usable).map(|s| &s.name).collect::<Vec<_>>(), "problems": problems, "roster": roster});
+    print(&v, json, || {
+        println!(
+            "Usable: {}",
+            st.iter()
+                .filter(|s| s.usable)
+                .map(|s| s.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        for s in &problems {
+            println!(
+                "- {}: {}{}",
+                s.name,
+                s.reason.clone().unwrap_or_default(),
+                s.fix
+                    .as_ref()
+                    .map(|f| format!("\n    fix: {f}"))
+                    .unwrap_or_default()
+            );
+        }
+        if roster.len() < 2 {
+            println!("\nYou need at least two usable agents to run cadre.");
+        } else {
+            println!("\nRoster: {}", roster.join(", "));
+        }
+    });
+    Ok(if roster.len() < 2 { NO_AGENTS } else { 0 })
+}
+
+fn cmd_init(force: bool, json: bool) -> Result<i32> {
+    let cfg = Config::load()?;
+    let path = cfg.user_path.clone();
+    if path.exists() && !force {
+        print(
+            &json!({"schemaVersion": store::SCHEMA_VERSION, "config": path, "written": false}),
+            json,
+            || {
+                println!(
+                    "{} already exists; `cadre init --force` rewrites it.",
+                    path.display()
+                )
+            },
+        );
+        return Ok(0);
+    }
+    let roster = discover::auto_roster(&cfg);
+    let rank = usage::rank(&cfg);
+    let judge = rank
+        .first()
+        .map(|(a, _)| a.clone())
+        .or_else(|| roster.first().cloned());
+    let counts = rank
+        .iter()
+        .map(|(a, n)| format!("{a} {n}"))
+        .collect::<Vec<_>>()
+        .join(", ");
+    let mut text = String::from("# cadre configuration. `cadre agents` shows what is installed; `cadre prime` is the short guide.\n\n");
+    text.push_str(&format!("roster = {}\n", toml_list(&roster)));
+    match &judge {
+        Some(j) => {
+            text.push_str(&format!(
+                "# The judge defaults to your most-used agent{}. `panel` has every participant judge and none score itself.\njudge = {}\n",
+                if counts.is_empty() { String::new() } else { format!(" (sessions in the last 30 days: {counts})") },
+                toml::Value::String(j.clone())
+            ));
+        }
+        None => text.push_str("# judge = \"claude\"   # or \"panel\"\n"),
+    }
+    text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"md\"     # one-pager format: md or html\n# template = \"~/templates/spike.html\"   # one-pager HTML template with {{content}}\n\n");
+    text.push_str("# Add any agent. The prompt goes on stdin unless an arg contains {prompt}.\n# [agents.my-agent]\n# kind = \"exec\"\n# command = \"my-agent\"\n# args = [\"--print\"]\n#\n# Or an OpenAI-compatible server:\n# [agents.my-server]\n# kind = \"http\"\n# api = \"openai\"\n# base_url = \"http://localhost:8000/v1\"\n# requires_model = true\n");
+    if let Some(dir) = path.parent() {
+        std::fs::create_dir_all(dir)?;
+    }
+    std::fs::write(&path, &text)?;
+    print(
+        &json!({"schemaVersion": store::SCHEMA_VERSION, "config": path, "written": true, "roster": roster, "judge": judge}),
+        json,
+        || {
+            println!("Wrote {}", path.display());
+            println!(
+                "Roster: {}",
+                if roster.is_empty() {
+                    "none detected".into()
+                } else {
+                    roster.join(", ")
+                }
+            );
+            if let Some(j) = &judge {
+                println!(
+                    "Judge: {j}{}",
+                    if counts.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" (sessions in 30 days: {counts})")
+                    }
+                );
+            }
+        },
+    );
+    Ok(0)
+}
+
+fn output_schema(name: SchemaName) -> Value {
+    let any = json!({});
+    let str_ = json!({"type": "string"});
+    let strs = json!({"type": "array", "items": {"type": "string"}});
+    let nullable = json!({"type": ["string", "null"]});
+    let agent_ref = json!({"type": ["object", "null"], "properties": {"agent": str_, "model": nullable, "label": str_}});
+    match name {
+        SchemaName::Verdict => json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "cadre debate verdict",
+            "type": "object",
+            "required": ["schemaVersion", "run", "kind", "question", "outcome", "winner", "rationale", "logic", "scores", "judge", "participants"],
+            "properties": {
+                "schemaVersion": {"const": 1},
+                "run": str_, "kind": {"const": "debate"}, "question": str_,
+                "outcome": {"enum": ["winner", "consensus", "tie"]},
+                "winner": agent_ref,
+                "rationale": str_, "logic": strs, "conceded": strs, "dissent": str_,
+                "scores": {"type": "array", "items": {"type": "object", "properties": {
+                    "agent": str_, "model": nullable, "label": str_, "total": {"type": "number"},
+                    "evidence": {"type": "number"}, "logic": {"type": "number"}, "objection": {"type": "number"},
+                    "practicality": {"type": "number"}, "reason": str_}}},
+                "judge": {"type": "object", "properties": {"agent": str_, "model": nullable, "mode": {"enum": ["single", "panel"]}, "source": str_, "was_participant": {"type": "boolean"}}},
+                "participants": {"type": "array", "items": {"type": "object", "properties": {
+                    "label": str_, "agent": str_, "model": nullable, "final_position": str_,
+                    "final_stance": {"enum": ["hold", "revise", "concede", null]}, "degraded": {"type": "boolean"}, "failed": nullable}}},
+                "rounds_run": {"type": "integer"}, "run_dir": str_
+            }
+        }),
+        SchemaName::Collab => json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "cadre collaboration result",
+            "type": "object",
+            "required": ["schemaVersion", "run", "kind", "recipe", "lead", "files", "checks", "remaining_failures"],
+            "properties": {
+                "schemaVersion": {"const": 1},
+                "run": str_, "kind": {"const": "collab"}, "recipe": {"enum": ["onepager", "mock", "epic"]}, "brief": str_,
+                "lead": agent_ref,
+                "participants": {"type": "array", "items": {"type": "object", "properties": {"label": str_, "agent": str_, "model": nullable, "draft": str_}}},
+                "files": strs,
+                "provenance": {"type": "array", "items": {"type": "object", "properties": {"element": str_, "from": strs}}},
+                "checks": {"type": "array", "items": {"type": "object", "properties": {"check": str_, "by": str_, "failed_by": strs, "reasons": strs}}},
+                "fixed": {"type": "boolean"}, "remaining_failures": strs, "run_dir": str_
+            }
+        }),
+        SchemaName::Event => json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "cadre progress event (one per line on stderr with --json, and in events.ndjson)",
+            "type": "object",
+            "required": ["schemaVersion", "run", "ts", "type"],
+            "properties": {
+                "schemaVersion": {"const": 1}, "run": str_, "ts": str_,
+                "type": {"enum": ["run_started", "phase_started", "turn_started", "turn_finished", "turn_failed", "phase_finished", "note", "run_finished"]},
+                "phase": str_, "agent": str_, "label": str_, "agents": strs,
+                "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"},
+                "class": {"enum": ["not_installed", "not_signed_in", "rate_limited", "timeout", "bad_output", "cancelled", "failed"]},
+                "message": str_, "model": nullable, "outcome": any, "winner": any
+            }
+        }),
+    }
+}

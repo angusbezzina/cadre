@@ -1,0 +1,264 @@
+//! A run on disk: run.json (inputs), events.ndjson, turns/, the result and its
+//! files. Another program (the Claude mod, an agent) can tail events.ndjson.
+
+use crate::agent::AgentError;
+use crate::exit::{exit, USAGE};
+use crate::util::{iso_now, run_id};
+use anyhow::{Context, Result};
+use serde::{Deserialize, Serialize};
+use serde_json::{json, Value};
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+
+pub const SCHEMA_VERSION: u32 = 1;
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ContextDoc {
+    pub name: String,
+    pub text: String,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct DebateInputs {
+    pub question: String,
+    #[serde(default)]
+    pub context: Vec<ContextDoc>,
+    pub agents: Vec<String>,
+    pub rounds: u32,
+    pub judge: String,
+    pub judge_source: String,
+    pub grounded: bool,
+    pub cwd: PathBuf,
+    pub timeout_secs: u64,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CollabInputs {
+    pub recipe: String,
+    pub brief: String,
+    #[serde(default)]
+    pub context: Vec<ContextDoc>,
+    pub agents: Vec<String>,
+    pub lead: String,
+    pub grounded: bool,
+    pub cwd: PathBuf,
+    pub timeout_secs: u64,
+    pub format: crate::config::Format,
+    pub template: Option<PathBuf>,
+    pub out: Option<PathBuf>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum RunInputs {
+    Debate(DebateInputs),
+    Collab(CollabInputs),
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct TurnRecord {
+    pub status: String,
+    pub agent: String,
+    pub label: String,
+    pub value: Option<Value>,
+    pub raw: Option<String>,
+    pub model: Option<String>,
+    pub error: Option<AgentError>,
+    pub duration_ms: u64,
+    pub repaired: bool,
+}
+
+pub struct Store {
+    pub dir: PathBuf,
+    pub id: String,
+    json: bool,
+    events: Mutex<File>,
+}
+
+pub fn root() -> PathBuf {
+    if let Some(p) = std::env::var_os("CADRE_HOME") {
+        return PathBuf::from(p);
+    }
+    std::env::var_os("XDG_STATE_HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|| crate::util::home().join(".local").join("state"))
+        .join("cadre")
+}
+
+pub fn runs_dir() -> PathBuf {
+    root().join("runs")
+}
+
+pub fn resolve(id: &str) -> Result<PathBuf> {
+    let p = Path::new(id);
+    if p.is_absolute() && p.join("run.json").exists() {
+        return Ok(p.to_path_buf());
+    }
+    let mut ids: Vec<String> = std::fs::read_dir(runs_dir())
+        .map(|rd| {
+            rd.flatten()
+                .map(|e| e.file_name().to_string_lossy().to_string())
+                .collect()
+        })
+        .unwrap_or_default();
+    ids.sort();
+    let found = if id == "last" {
+        ids.last().cloned()
+    } else {
+        let m: Vec<&String> = ids.iter().filter(|x| x.starts_with(id)).collect();
+        match m.len() {
+            1 => Some(m[0].clone()),
+            0 => None,
+            _ => {
+                return Err(exit(
+                    USAGE,
+                    format!("`{id}` matches {} runs; give more of the id", m.len()),
+                ))
+            }
+        }
+    };
+    found
+        .map(|f| runs_dir().join(f))
+        .ok_or_else(|| exit(USAGE, format!("no run `{id}` in {}", runs_dir().display())))
+}
+
+impl Store {
+    pub fn create(inputs: &RunInputs, json: bool) -> Result<Store> {
+        let id = run_id();
+        let dir = runs_dir().join(&id);
+        for sub in ["turns", "work", "tmp", "out"] {
+            std::fs::create_dir_all(dir.join(sub))
+                .with_context(|| format!("creating {}", dir.display()))?;
+        }
+        let run = json!({
+            "schemaVersion": SCHEMA_VERSION,
+            "id": id,
+            "created": iso_now(),
+            "cadre": env!("CARGO_PKG_VERSION"),
+            "inputs": inputs,
+        });
+        std::fs::write(dir.join("run.json"), serde_json::to_string_pretty(&run)?)?;
+        Self::open_dir(dir, json)
+    }
+
+    pub fn open(id: &str, json: bool) -> Result<Store> {
+        Self::open_dir(resolve(id)?, json)
+    }
+
+    fn open_dir(dir: PathBuf, json: bool) -> Result<Store> {
+        let id = dir
+            .file_name()
+            .map(|n| n.to_string_lossy().to_string())
+            .unwrap_or_default();
+        for sub in ["turns", "work", "tmp", "out"] {
+            std::fs::create_dir_all(dir.join(sub))?;
+        }
+        let events = OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("events.ndjson"))?;
+        Ok(Store {
+            dir,
+            id,
+            json,
+            events: Mutex::new(events),
+        })
+    }
+
+    pub fn inputs(&self) -> Result<RunInputs> {
+        let v: Value = serde_json::from_str(&std::fs::read_to_string(self.dir.join("run.json"))?)?;
+        Ok(serde_json::from_value(v["inputs"].clone())?)
+    }
+
+    pub fn work_dir(&self) -> PathBuf {
+        self.dir.join("work")
+    }
+
+    pub fn tmp_dir(&self) -> PathBuf {
+        self.dir.join("tmp")
+    }
+
+    pub fn out_dir(&self) -> PathBuf {
+        self.dir.join("out")
+    }
+
+    pub fn emit(&self, mut ev: Value) {
+        ev["schemaVersion"] = json!(SCHEMA_VERSION);
+        ev["run"] = json!(self.id);
+        ev["ts"] = json!(iso_now());
+        let line = ev.to_string();
+        if let Ok(mut f) = self.events.lock() {
+            let _ = writeln!(f, "{line}");
+        }
+        if self.json {
+            eprintln!("{line}");
+        } else {
+            human(&ev);
+        }
+    }
+
+    pub fn note(&self, message: impl Into<String>) {
+        self.emit(json!({"type": "note", "message": message.into()}));
+    }
+
+    fn turn_path(&self, tag: &str, label: &str) -> PathBuf {
+        self.dir.join("turns").join(format!("{tag}-{label}.json"))
+    }
+
+    pub fn load_turn(&self, tag: &str, label: &str) -> Option<TurnRecord> {
+        serde_json::from_str(&std::fs::read_to_string(self.turn_path(tag, label)).ok()?).ok()
+    }
+
+    pub fn save_turn(&self, tag: &str, rec: &TurnRecord) {
+        if let Ok(s) = serde_json::to_string_pretty(rec) {
+            let _ = std::fs::write(self.turn_path(tag, &rec.label), s);
+        }
+    }
+
+    pub fn save_result(&self, v: &Value) -> Result<()> {
+        std::fs::write(
+            self.dir.join("result.json"),
+            serde_json::to_string_pretty(v)?,
+        )?;
+        Ok(())
+    }
+}
+
+fn human(ev: &Value) {
+    let s = |k: &str| ev.get(k).and_then(Value::as_str).unwrap_or("").to_string();
+    match ev["type"].as_str().unwrap_or("") {
+        "run_started" => {
+            eprintln!("cadre {} · run {}", s("kind"), s("run"));
+            if let Some(a) = ev["agents"].as_array() {
+                let names: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
+                eprintln!("  agents: {}", names.join(", "));
+            }
+        }
+        "phase_started" => eprintln!("▸ {}", s("phase")),
+        "turn_finished" => {
+            let secs = ev["duration_ms"].as_u64().unwrap_or(0) as f64 / 1000.0;
+            let mut flags = String::new();
+            for (k, word) in [
+                ("cached", " (cached)"),
+                ("repaired", " (repaired)"),
+                ("degraded", " (degraded: raw text kept)"),
+            ] {
+                if ev[k].as_bool() == Some(true) {
+                    flags.push_str(word);
+                }
+            }
+            eprintln!("  ✓ {} [{}] {:.1}s{}", s("agent"), s("label"), secs, flags);
+        }
+        "turn_failed" => eprintln!(
+            "  ✗ {} [{}] {}: {}",
+            s("agent"),
+            s("label"),
+            s("class"),
+            crate::util::truncate(&s("message"), 300)
+        ),
+        "note" => eprintln!("  · {}", s("message")),
+        _ => {}
+    }
+}

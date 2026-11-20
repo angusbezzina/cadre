@@ -1,0 +1,143 @@
+# Built-in agents. These are ordinary agent definitions: a user's
+# [agents.<name>] table overrides any field of the same name here, and a new
+# name defines a new agent with the same fields (see docs/agents.md).
+#
+# Placeholders in args: {prompt} {system} {schema} {schema_file} {output_file}
+# {model} {cwd}. The prompt goes on stdin unless an arg contains {prompt}.
+# {extra} marks where model/schema/system/grounding args go (default: the end).
+
+[agents.claude]
+kind = "exec"
+description = "Claude Code on the signed-in Claude subscription"
+command = "claude"
+args = ["-p", "--output-format", "json", "--no-session-persistence", "--setting-sources", ""]
+system_args = ["--system-prompt", "{system}"]
+schema_args = ["--json-schema", "{schema}"]
+model_args = ["--model", "{model}"]
+ungrounded_args = ["--tools", ""]
+grounded_args = ["--tools", "Read,Grep,Glob", "--permission-mode", "dontAsk"]
+version_args = ["--version"]
+env_remove = ["CLAUDECODE", "CLAUDE_CODE_ENTRYPOINT"]
+sessions = ["~/.claude/projects"]
+auto = true
+install_hint = "install Claude Code: https://claude.com/claude-code"
+signin_hint = "run `claude` once and sign in"
+
+[agents.claude.output]
+format = "json"
+value = "/structured_output"
+text = "/result"
+error = "/is_error"
+model = "/modelUsage"
+usage = "/usage"
+
+[agents.codex]
+kind = "exec"
+description = "OpenAI Codex CLI on the signed-in ChatGPT plan"
+command = "codex"
+args = ["exec", "--json", "--skip-git-repo-check", "--ephemeral", "-s", "read-only", "-o", "{output_file}", "{extra}", "-"]
+schema_args = ["--output-schema", "{schema_file}"]
+model_args = ["-m", "{model}"]
+version_args = ["--version"]
+sessions = ["~/.codex/sessions"]
+model_detect = { toml_file = "~/.codex/config.toml", key = "model" }
+auto = true
+install_hint = "npm install -g @openai/codex"
+signin_hint = "run `codex login`"
+
+[agents.codex.output]
+format = "file"
+
+[agents.agy]
+kind = "exec"
+description = "Google Antigravity CLI on the signed-in Google AI plan"
+command = "agy"
+args = ["-p", "{prompt}", "--output-format", "json", "--disable-slash-commands", "--mode", "plan"]
+schema_args = ["--json-schema", "{schema}"]
+model_args = ["--model", "{model}"]
+version_args = ["--version"]
+sessions = ["~/.gemini/antigravity-cli"]
+auto = true
+verified = false
+install_hint = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
+signin_hint = "run `agy` once and sign in with Google"
+
+[agents.agy.output]
+format = "json"
+value = "/structured_output"
+text = "/response"
+error = "/error"
+usage = "/usage"
+
+[agents.gemini]
+kind = "exec"
+description = "Gemini CLI (Code Assist licences and API keys; Google AI plans use agy)"
+command = "gemini"
+args = ["-p", "{prompt}", "--output-format", "json"]
+model_args = ["-m", "{model}"]
+version_args = ["--version"]
+sessions = ["~/.gemini/tmp"]
+auto = true
+verified = false
+install_hint = "npm install -g @google/gemini-cli"
+signin_hint = "run `gemini` once and authenticate"
+
+[agents.gemini.output]
+format = "json"
+text = "/response"
+error = "/error"
+
+[agents.opencode]
+kind = "exec"
+description = "opencode with any provider it is configured for; name a model: opencode:<provider/model>"
+command = "opencode"
+args = ["run", "--format", "json", "{extra}", "{prompt}"]
+model_args = ["-m", "{model}"]
+version_args = ["--version"]
+sessions = ["~/.local/share/opencode"]
+install_hint = "curl -fsSL https://opencode.ai/install | bash"
+
+[agents.opencode.output]
+format = "ndjson"
+event_type = "text"
+text = "/part/text"
+error_event_type = "error"
+error_text = "/error/message"
+
+[agents.ollama]
+kind = "http"
+api = "ollama"
+description = "Models served by Ollama, local or cloud; name one: ollama:<model>"
+base_url = "http://localhost:11434"
+requires_model = true
+install_hint = "https://ollama.com/download, then `ollama pull <model>`"
+
+[agents.lmstudio]
+kind = "http"
+api = "openai"
+description = "LM Studio's local server; name a model: lmstudio:<model>"
+base_url = "http://localhost:1234/v1"
+requires_model = true
+
+[agents.llamacpp]
+kind = "http"
+api = "openai"
+description = "llama.cpp's llama-server; name a model: llamacpp:<model>"
+base_url = "http://localhost:8080/v1"
+requires_model = true
+
+[agents.openrouter]
+kind = "http"
+api = "openai"
+description = "OpenRouter with an API key; name a model: openrouter:<vendor/model>"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+requires_model = true
+
+[agents.openai-api]
+kind = "http"
+api = "openai"
+description = "OpenAI's API with an API key; name a model: openai-api:<model>"
+base_url = "https://api.openai.com/v1"
+api_key_env = "OPENAI_API_KEY"
+requires_model = true
