@@ -38,9 +38,24 @@ The result names the winning agent and its model, the rationale, the decisive lo
 
 | Recipe | Output |
 | --- | --- |
-| `onepager` | A spike one-pager: summary (verdict, findings, the ask), solution, rejected options, risks, open questions, optional freshness and terms, and a quiz. `--format md` or `html`; `--template FILE` renders into your own HTML (slots `{{content}}`, `{{title}}`, `{{summary}}`, `{{date}}`, `{{byline}}`, `{{css}}`, `{{section:summary\|solution\|options\|risks\|questions\|freshness\|terms\|quiz}}`). `cadre show <run> --format html` re-renders without new calls. |
-| `mock` | One self-contained `mock.html`: no external requests, light and dark, phone width. |
+| `onepager` | A one-pager that answers a question: the question, the topline answer, three to five reasons with each agent's supporting or dissenting evidence, the differing opinions and why each was overruled, and the next step. `--format md` or `html` (`onepager.md` or `onepager.html`). |
+| `mock` | One self-contained `mock.html`: the agents write each screen from a small component kit, and cadre frames them as a web app in a browser, a desktop window or a phone (`--shell web\|desktop\|mobile`), with tabs between screens. No external requests, light and dark. |
 | `epic` | `epic.json`, `epic.md` and `apply.sh`. `cadre apply <run>` prints the plan, and `--yes` creates the epic, features, tasks and dependencies with `bd` in the current workspace. |
+
+## Templates
+
+The HTML one-pager and the mock render into templates with every colour, font and size in a short block of tokens at the top. To restyle them:
+
+```
+cadre templates export ~/cadre-templates
+# edit the tokens, then in ~/.config/cadre/config.toml:
+templates_dir = "~/cadre-templates"
+```
+
+`--template FILE` uses one file for one run, and `cadre show <run> --template FILE` re-renders a finished run without new calls. Slots:
+
+- One-pager: `{{title}}`, `{{question}}`, `{{answer}}`, `{{agents}}`, `{{date}}`, `{{stamp}}` (run, duration and date), `{{byline}}`, `{{content}}` (every section), or `{{section:why}}`, `{{section:differing}}` and `{{section:next}}` one at a time.
+- Mock: `{{title}}`, `{{shell}}`, `{{tabs}}`, `{{screens}}`, `{{paths}}`, `{{states}}`, `{{notes}}`, `{{agents}}`, `{{date}}`, `{{stamp}}`, `{{byline}}`. Keep the kit's class names (listed in `src/recipes/mock.rs`): the agents write screens against them.
 
 ## For agents
 

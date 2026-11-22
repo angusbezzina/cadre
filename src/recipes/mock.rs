@@ -1,31 +1,71 @@
-//! A mock UI: one self-contained HTML file that opens offline.
+//! A mock UI: the agents write each screen as an HTML fragment using the kit's
+//! classes; cadre puts the screens in a frame (a browser window, a desktop
+//! window or a phone) with tabs between them, as one self-contained file.
 
-use super::{EmitOpts, Recipe};
-use crate::schema::{obj, s};
-use anyhow::Result;
+use super::{EmitOpts, Recipe, Who};
+use crate::schema::{arr, en, obj, s};
+use crate::util::{html_escape, inline_html};
+use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::path::{Path, PathBuf};
 
+pub const TEMPLATE: &str = include_str!("../../templates/mock.html");
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Mock {
     pub title: String,
-    pub html: String,
+    pub shell: Shell,
     #[serde(default)]
     pub notes: String,
+    pub screens: Vec<Screen>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Shell {
+    Web,
+    Desktop,
+    Mobile,
+}
+
+impl Shell {
+    fn as_str(self) -> &'static str {
+        match self {
+            Shell::Web => "web",
+            Shell::Desktop => "desktop",
+            Shell::Mobile => "mobile",
+        }
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Screen {
+    pub name: String,
+    pub state: String,
+    #[serde(default)]
+    pub path: String,
+    pub html: String,
 }
 
 pub struct MockRecipe;
 
-const GUIDANCE: &str = "Content rules:
-- html: one complete, self-contained HTML document: a doctype, inline <style> and inline <script> only. No external requests of any kind: no CDN scripts or stylesheets, no web fonts, no remote images (draw with CSS or inline SVG).
-- Show every screen or state the brief asks for; when there are several, put them side by side or behind tabs in the one page.
-- Light and dark themes through prefers-color-scheme, with colours defined once as CSS custom properties.
-- Realistic content, never lorem ipsum or placeholder labels.
-- Works at phone width (375px) with no horizontal scroll, and at desktop width.
-- title: a name of two to four words. notes: one or two sentences on what the mock shows and what it leaves out.";
-
+const MAX_SCREENS: usize = 12;
 const MAX_BYTES: usize = 1_000_000;
+
+const GUIDANCE: &str = "Content rules:
+- shell: web (a web app in a browser), desktop (a native desktop app window) or mobile (a phone app). Use the one the brief names; otherwise pick the one the product is.
+- screens: one to twelve, each a screen or state the brief asks for (include the empty, error and loading states it implies). name is two or three words for the tab; state is one sentence saying what the screen shows and what the reviewer should notice; path is the URL path for web (e.g. /billing), the window title for desktop, empty for mobile.
+- html: the screen's body as an HTML fragment. No <html>, <head>, <body>, <style>, <script> or <link>, no on* attributes, and nothing fetched from the network (draw icons as inline <svg>). Build it from the kit classes below; a style attribute is allowed for one-off sizes only. The frame, tabs, colours and fonts are cadre's.
+- Kit, layout: .app (the screen's root; fills the frame), .bar (top toolbar row), .split (sidebar plus main; put .side then .main inside), .side (navigation column), .main (padded content area), .row (horizontal, centred, gap), .stack (vertical, gap), .grid (responsive columns), .spacer (pushes the rest of a row to the end), .divider.
+- Kit, mobile: .navbar (top title bar; .back for a back link, h1 inside), .tabbar (bottom tab bar of <a> with .on on the current one).
+- Kit, navigation: .nav (vertical links, .on marks the current), .tabs with .tab children (.on marks the current), .crumbs.
+- Kit, text: h1, h2, h3, p, .muted, .small, .num (tabular figures), .kbd.
+- Kit, controls: .btn (add .primary, .danger, .ghost or .sm), .field (a <label class=field><span>Label</span><input>…<small class=hint>…</small></label>; add .invalid and a <small class=error-text>), input, select, textarea, .check (a label wrapping a checkbox), input.switch (a checkbox drawn as a switch), .seg (segmented control: buttons, .on on the current), .search (an input with a search look).
+- Kit, content: .card, .list (a <ul> of li.item; inside an item use .lead for an avatar or icon, .body for text, .trail for trailing meta or actions), table.table, .badge (add .ok, .warn or .bad), .avatar (initials), .icon (an inline <svg> sized to the text), .menu (a dropdown list of buttons).
+- Kit, states: .empty (an empty state: .icon, h3, p, then an action), .banner (add .ok, .warn or .bad), .toast, .skeleton (a grey loading bar; set its width), .spinner.
+- Realistic content: real names, numbers and copy for the product, never lorem ipsum or placeholder labels.
+- title: a name of two to four words. notes: one or two sentences on what the mock shows and what it leaves out.";
 
 /// External references that would make the page fetch something.
 pub fn external_refs(html: &str) -> Vec<String> {
@@ -35,38 +75,19 @@ pub fn external_refs(html: &str) -> Vec<String> {
         let r = rest.trim_start_matches(['"', '\'', ' ']);
         r.starts_with("http://") || r.starts_with("https://") || r.starts_with("//")
     };
-    for attr in ["src=", "srcset="] {
+    for attr in ["src=", "srcset=", "href=", "url("] {
         let mut from = 0;
         while let Some(i) = lower[from..].find(attr) {
             let at = from + i + attr.len();
-            if remote(&lower[at..]) {
+            let is_anchor = attr == "href=" && {
+                let tag_start = lower[..at].rfind('<').unwrap_or(0);
+                lower[tag_start..].starts_with("<a ")
+            };
+            if remote(&lower[at..]) && !is_anchor {
                 found.push(snippet(&lower, at));
             }
             from = at;
         }
-    }
-    let mut from = 0;
-    while let Some(i) = lower[from..].find("<link") {
-        let start = from + i;
-        let end = lower[start..]
-            .find('>')
-            .map(|e| start + e)
-            .unwrap_or(lower.len());
-        let tag = &lower[start..end];
-        if let Some(h) = tag.find("href=") {
-            if remote(&tag[h + 5..]) {
-                found.push(snippet(&lower, start));
-            }
-        }
-        from = end.max(start + 5);
-    }
-    let mut from = 0;
-    while let Some(i) = lower[from..].find("url(") {
-        let at = from + i + 4;
-        if remote(&lower[at..]) {
-            found.push(snippet(&lower, at));
-        }
-        from = at;
     }
     if lower.contains("@import") {
         found.push("@import".into());
@@ -82,18 +103,83 @@ fn snippet(s: &str, at: usize) -> String {
     s[at..end].to_string()
 }
 
+/// What a screen fragment must not carry, one sentence per problem.
+fn fragment_problems(html: &str) -> Vec<String> {
+    let lower = html.to_lowercase();
+    let mut f = Vec::new();
+    for (tag, what) in [
+        ("<html", "<html>"),
+        ("<head", "<head>"),
+        ("<body", "<body>"),
+        ("<style", "a <style> block"),
+        ("<script", "a <script>"),
+        ("<link", "a <link>"),
+        ("<iframe", "an <iframe>"),
+    ] {
+        if lower.contains(tag) {
+            f.push(format!("contains {what}; send the screen's markup only"));
+        }
+    }
+    if has_event_handler(&lower) {
+        f.push("has an on* event attribute; screens carry no script".into());
+    }
+    let refs = external_refs(html);
+    if !refs.is_empty() {
+        f.push(format!(
+            "fetches from the network ({}); draw it inline",
+            refs.join("; ")
+        ));
+    }
+    if lower.contains("lorem ipsum") {
+        f.push("contains lorem ipsum; use realistic content".into());
+    }
+    f
+}
+
+fn has_event_handler(lower: &str) -> bool {
+    let b = lower.as_bytes();
+    let mut i = 0;
+    while let Some(at) = lower[i..].find(" on") {
+        let start = i + at + 3;
+        let mut j = start;
+        while j < b.len() && b[j].is_ascii_lowercase() {
+            j += 1;
+        }
+        let k = lower[j..].trim_start();
+        if j > start && k.starts_with('=') && lower[..start].rfind('<') > lower[..start].rfind('>')
+        {
+            return true;
+        }
+        i = start;
+    }
+    false
+}
+
 impl Recipe for MockRecipe {
     fn name(&self) -> &'static str {
         "mock"
     }
     fn describe(&self) -> &'static str {
-        "a mock UI as one self-contained HTML file"
+        "a mock UI: screens of a web, desktop or mobile app"
     }
     fn guidance(&self) -> &'static str {
         GUIDANCE
     }
     fn schema(&self) -> Value {
-        obj(vec![("title", s()), ("html", s()), ("notes", s())])
+        obj(vec![
+            ("title", s()),
+            ("shell", en(&["web", "desktop", "mobile"])),
+            ("notes", s()),
+            (
+                "screens",
+                arr(obj(vec![
+                    ("name", s()),
+                    ("state", s()),
+                    ("path", s()),
+                    ("html", s()),
+                ])),
+            ),
+        ])
     }
     fn validate(&self, v: &Value) -> Result<Value, String> {
         let m: Mock = crate::structured::typed(v)?;
@@ -104,65 +190,245 @@ impl Recipe for MockRecipe {
             return vec!["the content does not match the mock schema".into()];
         };
         let mut f = Vec::new();
-        let lower = m.html.to_lowercase();
-        if !lower.contains("<html") || !lower.contains("</html>") {
-            f.push("html is not a complete document (needs <html> … </html>)".into());
+        let n = m.screens.len();
+        if !(1..=MAX_SCREENS).contains(&n) {
+            f.push(format!("there are {n} screens; give one to {MAX_SCREENS}"));
         }
-        if m.html.len() > MAX_BYTES {
+        let total: usize = m.screens.iter().map(|s| s.html.len()).sum();
+        if total > MAX_BYTES {
             f.push(format!(
-                "html is {} bytes; keep it under {MAX_BYTES}",
-                m.html.len()
+                "the screens total {total} bytes; keep them under {MAX_BYTES}"
             ));
         }
-        let refs = external_refs(&m.html);
-        if !refs.is_empty() {
-            f.push(format!(
-                "html makes external requests ({}); inline everything",
-                refs.join("; ")
-            ));
-        }
-        if !lower.contains("prefers-color-scheme") {
-            f.push("html has no dark theme (prefers-color-scheme)".into());
-        }
-        if lower.contains("lorem ipsum") {
-            f.push("html contains lorem ipsum; use realistic content".into());
+        for (i, s) in m.screens.iter().enumerate() {
+            let label = if s.name.trim().is_empty() {
+                format!("screen {}", i + 1)
+            } else {
+                format!("screen {} ({})", i + 1, s.name.trim())
+            };
+            if s.name.trim().is_empty() {
+                f.push(format!("{label} has no name"));
+            }
+            if s.html.trim().is_empty() {
+                f.push(format!("{label} has no markup"));
+            }
+            for p in fragment_problems(&s.html) {
+                f.push(format!("{label} {p}"));
+            }
         }
         f
     }
     fn agent_checks(&self) -> Vec<&'static str> {
         vec![
-            "The mock shows every screen or state the brief asks for.",
-            "Content is realistic: no lorem ipsum or placeholder labels.",
-            "It is legible and coherent in both light and dark themes.",
-            "The layout holds at phone width (375px) without horizontal scroll.",
+            "The screens cover every screen and state the brief asks for, including the empty, error and loading states it implies.",
+            "Content is realistic: real names, numbers and copy, no placeholder labels.",
+            "Each screen is built from the kit's classes and reads as one coherent app across screens.",
+            "Each state line says what the screen shows and what the reviewer should notice.",
         ]
     }
     fn present(&self, v: &Value) -> String {
         match serde_json::from_value::<Mock>(v.clone()) {
-            Ok(m) => format!("title: {}\nnotes: {}\nhtml:\n{}", m.title, m.notes, m.html),
+            Ok(m) => {
+                let mut out = format!(
+                    "title: {}\nshell: {}\nnotes: {}\n",
+                    m.title,
+                    m.shell.as_str(),
+                    m.notes
+                );
+                for (i, s) in m.screens.iter().enumerate() {
+                    out.push_str(&format!(
+                        "\nscreen {}: {} ({})\nstate: {}\nhtml:\n{}\n",
+                        i + 1,
+                        s.name,
+                        s.path,
+                        s.state,
+                        s.html
+                    ));
+                }
+                out
+            }
             Err(_) => serde_json::to_string_pretty(v).unwrap_or_default(),
         }
     }
-    fn emit(&self, v: &Value, dir: &Path, _opts: &EmitOpts) -> Result<Vec<PathBuf>> {
+    fn emit(&self, v: &Value, dir: &Path, opts: &EmitOpts) -> Result<Vec<PathBuf>> {
         let m: Mock = serde_json::from_value(v.clone())?;
+        let template = match &opts.template {
+            Some(t) => std::fs::read_to_string(t)
+                .with_context(|| format!("reading template {}", t.display()))?,
+            None => TEMPLATE.to_string(),
+        };
         let path = dir.join("mock.html");
-        std::fs::write(&path, m.html)?;
+        std::fs::write(&path, render(&template, &m, opts))?;
         Ok(vec![path])
     }
+}
+
+/// A user's mock template must have somewhere to put the screens.
+pub fn check_template(text: &str) -> Result<(), String> {
+    if text.contains("{{screens}}") {
+        Ok(())
+    } else {
+        Err("the mock template has no {{screens}} slot".into())
+    }
+}
+
+fn agents_html(people: &[Who]) -> String {
+    if people.is_empty() {
+        return String::new();
+    }
+    let mut s = String::from("<ul class=\"agents\">");
+    for (i, w) in people.iter().enumerate() {
+        let name = super::display_name(w);
+        s.push_str(&format!(
+            "<li data-agent=\"{}\"><span class=\"swatch\"></span><span class=\"name\">{}</span>{}{}</li>",
+            i + 1,
+            html_escape(&name),
+            w.model
+                .as_deref()
+                .map(|m| format!(" <span class=\"model\">{}</span>", html_escape(m)))
+                .unwrap_or_default(),
+            if w.lead {
+                " <span class=\"role\">lead</span>"
+            } else {
+                ""
+            }
+        ));
+    }
+    s.push_str("</ul>");
+    s
+}
+
+pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
+    let mut tabs =
+        String::from("<div class=\"tabs-row\" role=\"radiogroup\" aria-label=\"Screens\">");
+    let mut screens = String::new();
+    let mut states = String::new();
+    let mut paths = String::new();
+    for (i, s) in m.screens.iter().take(MAX_SCREENS).enumerate() {
+        let n = i + 1;
+        tabs.push_str(&format!(
+            "<label class=\"screen-tab\"><input type=\"radio\" name=\"screen\" value=\"{n}\"{}><span>{}</span></label>",
+            if n == 1 { " checked" } else { "" },
+            html_escape(s.name.trim())
+        ));
+        screens.push_str(&format!(
+            "<section class=\"screen\" data-screen=\"{n}\" data-path=\"{}\" aria-label=\"{}\">{}</section>",
+            html_escape(s.path.trim()),
+            html_escape(s.name.trim()),
+            s.html
+        ));
+        paths.push_str(&format!(
+            "<span class=\"path\" data-screen=\"{n}\">{}</span>",
+            html_escape(if s.path.trim().is_empty() {
+                m.title.trim()
+            } else {
+                s.path.trim()
+            })
+        ));
+        states.push_str(&format!(
+            "<div class=\"note state\" data-screen=\"{n}\"><p class=\"note-head\"><span class=\"who\">{}</span></p><p class=\"says\">{}</p><p class=\"where{}\">{}</p></div>",
+            html_escape(s.name.trim()),
+            inline_html(s.state.trim()),
+            if m.shell == Shell::Web { " url" } else { "" },
+            html_escape(s.path.trim())
+        ));
+    }
+    tabs.push_str("</div>");
+    let byline = {
+        let names: Vec<String> = opts.participants.iter().map(super::display_name).collect();
+        let mut b = String::from("Written with cadre");
+        if !names.is_empty() {
+            b.push_str(&format!(" by {}", names.join(", ")));
+        }
+        if !opts.date.is_empty() {
+            b.push_str(&format!(", {}", opts.date));
+        }
+        b
+    };
+    let mut out = template.to_string();
+    for (slot, value) in [
+        ("{{shell}}", m.shell.as_str().to_string()),
+        ("{{tabs}}", tabs),
+        ("{{screens}}", screens),
+        ("{{states}}", states),
+        ("{{paths}}", paths),
+        ("{{notes}}", inline_html(m.notes.trim())),
+        ("{{agents}}", agents_html(&opts.participants)),
+        ("{{date}}", html_escape(&opts.date)),
+        ("{{stamp}}", html_escape(&super::stamp(opts))),
+        ("{{byline}}", html_escape(&byline)),
+        ("{{title}}", html_escape(m.title.trim())),
+    ] {
+        out = out.replace(slot, &value);
+    }
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::config::Format;
+
+    fn mock(html: &str) -> Value {
+        serde_json::json!({
+            "title": "Billing", "shell": "web", "notes": "n",
+            "screens": [{"name": "Plan", "state": "The current plan.", "path": "/billing", "html": html}]
+        })
+    }
 
     #[test]
     fn finds_external_requests() {
-        assert!(external_refs("<script src=\"https://cdn.x/y.js\"></script>").len() == 1);
-        assert!(external_refs("<link rel=stylesheet href='//fonts.x/css'>").len() == 1);
-        assert!(external_refs("<div style=\"background:url(https://x/y.png)\">").len() == 1);
+        assert_eq!(external_refs("<img src=\"https://cdn.x/y.png\">").len(), 1);
+        assert_eq!(
+            external_refs("<link rel=stylesheet href='//fonts.x/css'>").len(),
+            1
+        );
+        assert_eq!(
+            external_refs("<div style=\"background:url(https://x/y.png)\">").len(),
+            1
+        );
         assert!(external_refs(
             "<a href=\"https://example.com\">ok</a><img src=\"data:image/png;base64,AA\">"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn fragments_are_markup_only() {
+        assert!(MockRecipe
+            .machine_checks(&mock(
+                "<div class=app><button class=\"btn primary\">Upgrade</button></div>"
+            ))
+            .is_empty());
+        for bad in [
+            "<style>.x{}</style>",
+            "<script>1</script>",
+            "<button onclick=\"x()\">a</button>",
+            "<html><body>x</body></html>",
+            "<p>Lorem ipsum</p>",
+        ] {
+            assert!(!MockRecipe.machine_checks(&mock(bad)).is_empty(), "{bad}");
+        }
+        assert!(MockRecipe
+            .machine_checks(&mock("<p>Turn on notifications</p>"))
+            .is_empty());
+    }
+
+    #[test]
+    fn renders_into_the_shell() {
+        let m: Mock = serde_json::from_value(mock("<div class=app>Pro plan</div>")).unwrap();
+        let opts = EmitOpts {
+            format: Format::Html,
+            template: None,
+            date: "1 January 2027".into(),
+            run: String::new(),
+            elapsed_secs: None,
+            participants: vec![],
+        };
+        let html = render(TEMPLATE, &m, &opts);
+        assert!(html.contains("data-shell=\"web\""));
+        assert!(html.contains("<div class=app>Pro plan</div>"));
+        assert!(html.contains("value=\"1\" checked"));
+        assert!(!html.contains("{{"));
     }
 }

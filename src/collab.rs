@@ -152,6 +152,7 @@ struct Draft {
 }
 
 pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabResult, i32)> {
+    let started = std::time::Instant::now();
     let recipe = recipes::get(&inp.recipe).ok_or_else(|| {
         exit(
             crate::exit::USAGE,
@@ -431,7 +432,17 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
         format: inp.format,
         template: inp.template.clone(),
         date: long_date(),
-        agents: alive.iter().map(|p| p.agent.id()).collect(),
+        run: store.id.clone(),
+        elapsed_secs: Some(started.elapsed().as_secs()),
+        participants: alive
+            .iter()
+            .map(|p| recipes::Who {
+                label: p.label.clone(),
+                agent: p.agent.id(),
+                model: models.get(&p.label).cloned().flatten(),
+                lead: p.label == lead.label,
+            })
+            .collect(),
     };
     let mut files: Vec<PathBuf> = recipe.emit(&content, &out_dir, &opts)?;
     if let Some(dest) = &inp.out {

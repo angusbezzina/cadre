@@ -326,9 +326,41 @@ pub fn html_escape(s: &str) -> String {
     o
 }
 
-/// Escapes, then turns Markdown `**bold**` and `` `code` `` into HTML.
+/// Turns `[text](https://…)` in already-escaped text into links; other
+/// targets stay as written.
+fn links(e: &str) -> String {
+    let mut out = String::new();
+    let mut rest = e;
+    while let Some(open) = rest.find('[') {
+        let after = &rest[open + 1..];
+        let parsed = after.find("](").and_then(|close| {
+            let target = &after[close + 2..];
+            let end = target.find(')')?;
+            let url = &target[..end];
+            let ok = (url.starts_with("https://") || url.starts_with("http://"))
+                && !url.contains(char::is_whitespace);
+            ok.then(|| (&after[..close], url, open + 1 + close + 2 + end + 1))
+        });
+        match parsed {
+            Some((text, url, used)) => {
+                out.push_str(&rest[..open]);
+                out.push_str(&format!("<a href=\"{url}\">{text}</a>"));
+                rest = &rest[used..];
+            }
+            None => {
+                out.push_str(&rest[..=open]);
+                rest = &rest[open + 1..];
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Escapes, then turns Markdown `**bold**`, `` `code` `` and `[text](url)`
+/// into HTML.
 pub fn inline_html(s: &str) -> String {
-    let e = html_escape(s);
+    let e = links(&html_escape(s));
     let mut out = String::new();
     let mut bold = false;
     let mut code = false;
@@ -368,6 +400,14 @@ pub fn inline_html(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inline_html_links_only_web_urls() {
+        assert_eq!(
+            inline_html("see [NIST](https://x.gov/a?b=1&c=2) and [x](javascript:alert(1))"),
+            "see <a href=\"https://x.gov/a?b=1&amp;c=2\">NIST</a> and [x](javascript:alert(1))"
+        );
+    }
 
     #[test]
     fn extracts_json_from_prose_and_fences() {

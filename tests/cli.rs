@@ -346,16 +346,15 @@ fn nested_runs_and_small_rosters_are_refused() {
 fn onepager() -> Value {
     json!({
         "title": "Passkeys For Sign-in",
-        "summary": {"verdict": "Ship passkeys: **sign-in time falls from 34 s to 6 s**.", "findings": ["Faster **6 s**.", "Fewer resets **-80%**.", "Support **2 platforms**."], "ask": "No decision needed: for information."},
-        "solution": {"problem": "Passwords are slow and leak.", "points": ["Add WebAuthn.", "Keep email fallback."], "details": [{"item": "iOS", "detail": "17+"}]},
-        "options_rejected": [{"option": "Magic links", "why": "Email latency."}],
-        "risks": ["Device loss."], "open_questions": ["Recovery flow?"], "freshness": [],
-        "terms": [{"term": "Passkey", "meaning": "A WebAuthn credential synced by the platform.", "avoid": ["FIDO key"]}],
-        "quiz": [
-            {"question": "Main win?", "choices": [{"text": "Speed", "correct": true, "why": "6 s."}, {"text": "Cost", "correct": false, "why": "Not measured."}]},
-            {"question": "Fallback?", "choices": [{"text": "Email", "correct": true, "why": "Kept."}, {"text": "SMS", "correct": false, "why": "Dropped."}]},
-            {"question": "Risk?", "choices": [{"text": "Device loss", "correct": true, "why": "Listed."}, {"text": "None", "correct": false, "why": "There is one."}]}
-        ]
+        "question": "Should we move sign-in to passkeys?",
+        "answer": "Yes: **sign-in time falls from 34 s to 6 s**.",
+        "reasons": [
+            {"point": "Faster.", "evidence": [{"by": "A", "stance": "supports", "says": "**6 s** median."}]},
+            {"point": "Fewer resets.", "evidence": [{"by": "B", "stance": "supports", "says": "Resets fall **80%**."}, {"by": "C", "stance": "dissents", "says": "Device loss adds support."}]},
+            {"point": "Wide support.", "evidence": [{"by": "C", "stance": "supports", "says": "Every major browser."}]}
+        ],
+        "differing": [{"by": ["C"], "view": "Keep passwords a year.", "outcome": "overruled", "why": "Two systems cost more."}],
+        "next_step": "No decision needed: for information."
     })
 }
 
@@ -400,7 +399,8 @@ fn onepager_renders_markdown_html_and_a_user_template() {
     let v = stdout_json(&o);
     let md = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
     assert!(md.starts_with("# Passkeys For Sign-in"));
-    assert!(md.contains("## Check your understanding"));
+    assert!(md.contains("## Differing opinions"));
+    assert!(md.contains("dissents:*"));
     assert_eq!(v["provenance"][0]["from"][0], "c1:c1-model");
     assert!(v["remaining_failures"].as_array().unwrap().is_empty());
 
@@ -413,11 +413,11 @@ fn onepager_renders_markdown_html_and_a_user_template() {
         "{}",
         String::from_utf8_lossy(&o.stderr)
     );
-    let html = std::fs::read_to_string(env.dir.join("work/html/spike.html")).unwrap();
+    let html = std::fs::read_to_string(env.dir.join("work/html/onepager.html")).unwrap();
     assert!(html.contains("<strong>sign-in time falls from 34 s to 6 s</strong>"));
 
     let t = env.dir.join("t.html");
-    std::fs::write(&t, "<html><head><title>{{title}}</title></head><body class=mine>{{section:summary}}{{section:quiz}}</body></html>").unwrap();
+    std::fs::write(&t, "<html><head><title>{{title}}</title></head><body class=mine>{{answer}}{{section:why}}</body></html>").unwrap();
     let o = env.cadre(&[
         "--json",
         "collab",
@@ -438,7 +438,7 @@ fn onepager_renders_markdown_html_and_a_user_template() {
     assert!(
         out.contains("<body class=mine>")
             && out.contains("<title>Passkeys For Sign-in</title>")
-            && out.contains("id=\"quiz\"")
+            && out.contains("id=\"why\"")
     );
 
     std::fs::write(&t, "<html>no slots</html>").unwrap();
@@ -458,8 +458,9 @@ fn onepager_renders_markdown_html_and_a_user_template() {
 #[test]
 fn mock_fails_a_check_then_is_fixed_once() {
     let env = Env::new("mock");
-    let bad = json!({"title": "Billing", "html": "<!doctype html><html><head><script src=\"https://cdn.example/x.js\"></script><style>@media (prefers-color-scheme: dark){}</style></head><body>Plan</body></html>", "notes": "n"});
-    let good = json!({"title": "Billing", "html": "<!doctype html><html><head><style>@media (prefers-color-scheme: dark){}</style></head><body>Plan</body></html>", "notes": "n"});
+    let screen = |html: &str| json!({"title": "Billing", "shell": "web", "notes": "n", "screens": [{"name": "Plan", "state": "The plan.", "path": "/billing", "html": html}]});
+    let bad = screen("<script src=\"https://cdn.example/x.js\"></script><div class=app>Plan</div>");
+    let good = screen("<div class=app>Pro plan</div>");
     env.config(&collab_config(&env, bad, Some(good)));
     let o = env.cadre(&[
         "--json",
@@ -483,6 +484,40 @@ fn mock_fails_a_check_then_is_fixed_once() {
     );
     let html = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
     assert!(!html.contains("cdn.example"));
+    assert!(html.contains("<div class=app>Pro plan</div>") && html.contains("data-shell=\"web\""));
+
+    let o = env.cadre(&["--json", "templates", "export", "tpl"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let mock_t = env.dir.join("work/tpl/mock.html");
+    assert!(mock_t.exists() && env.dir.join("work/tpl/onepager.html").exists());
+    let o = env.cadre(&["--json", "templates", "export", "tpl"]);
+    assert_eq!(o.status.code(), Some(2));
+    let edited = std::fs::read_to_string(&mock_t)
+        .unwrap()
+        .replace("<body", "<body class=ours");
+    std::fs::write(&mock_t, edited).unwrap();
+    let o = env.cadre(&[
+        "--json",
+        "show",
+        "last",
+        "--template",
+        mock_t.to_str().unwrap(),
+        "--out",
+        "re",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let html = std::fs::read_to_string(env.dir.join("work/re/mock.html")).unwrap();
+    assert!(html.contains("class=ours") && html.contains("Pro plan"));
 }
 
 #[test]

@@ -5,11 +5,11 @@ Debate a question; the result names the winning agent and model, the rationale a
   cadre debate - --agents claude,codex,ollama:glm-4.7-flash --rounds 2 --json < question.md
 Collaborate on an artifact (onepager | mock | epic):
   cadre collab onepager \"Spike: move auth to passkeys\" --format html --out . --json
-  cadre collab mock \"Settings screen with a danger zone\" --out . --json
+  cadre collab mock \"Settings screen with a danger zone\" --shell web|desktop|mobile --out . --json
   cadre collab epic \"Offline mode for the iOS app\" --json && cadre apply last --yes
 Options: --agents a,b (default: configured roster) · --judge <agent>|panel · --grounded (agents may
 read the current directory, read-only) · --context FILE (repeatable) · --timeout SECS per turn ·
---template FILE (onepager into your own HTML; slots {{content}}, {{title}}, {{section:<name>}}).
+--template FILE (your own HTML for onepager or mock; `cadre templates export DIR` writes the built-ins).
 
 Contract (with --json):
   stdout: one JSON object (cadre schema verdict|collab); stderr: NDJSON progress events.

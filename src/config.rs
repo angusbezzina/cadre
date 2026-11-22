@@ -28,6 +28,7 @@ struct FileConfig {
     timeout_secs: Option<u64>,
     format: Option<Format>,
     template: Option<String>,
+    templates_dir: Option<String>,
     #[serde(default)]
     agents: BTreeMap<String, toml::Table>,
 }
@@ -40,6 +41,8 @@ pub struct Config {
     pub timeout_secs: u64,
     pub format: Format,
     pub template: Option<PathBuf>,
+    /// A folder of templates named after their recipe (onepager.html, mock.html).
+    pub templates_dir: Option<PathBuf>,
     pub agents: BTreeMap<String, AgentSpec>,
     pub user_path: PathBuf,
 }
@@ -83,6 +86,7 @@ impl Config {
             timeout_secs: 600,
             format: Format::Md,
             template: None,
+            templates_dir: None,
             agents: BTreeMap::new(),
             user_path,
         };
@@ -107,6 +111,9 @@ impl Config {
             }
             if let Some(t) = l.template {
                 cfg.template = Some(crate::util::expand_home(&t));
+            }
+            if let Some(t) = l.templates_dir {
+                cfg.templates_dir = Some(crate::util::expand_home(&t));
             }
             for (name, t) in l.agents {
                 let e = tables.entry(name).or_default();

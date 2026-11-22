@@ -15,7 +15,52 @@ pub struct EmitOpts {
     pub format: Format,
     pub template: Option<PathBuf>,
     pub date: String,
-    pub agents: Vec<String>,
+    pub run: String,
+    /// How long the run took, when known.
+    pub elapsed_secs: Option<u64>,
+    /// The participants whose drafts survived, in letter order.
+    pub participants: Vec<Who>,
+}
+
+#[derive(Clone, Debug)]
+pub struct Who {
+    pub label: String,
+    pub agent: String,
+    pub model: Option<String>,
+    pub lead: bool,
+}
+
+/// The wall's stamp: the run, how long it took and the date, in tabular figures.
+pub fn stamp(opts: &EmitOpts) -> String {
+    let mut parts = Vec::new();
+    if !opts.run.is_empty() {
+        parts.push(format!("cadre run {}", opts.run));
+    }
+    if let Some(s) = opts.elapsed_secs {
+        parts.push(if s >= 60 {
+            format!("{} min {} s", s / 60, s % 60)
+        } else {
+            format!("{s} s")
+        });
+    }
+    if !opts.date.is_empty() {
+        parts.push(opts.date.clone());
+    }
+    // Each part stays on one line; only the separators break.
+    parts
+        .iter()
+        .map(|p| p.replace(' ', "\u{a0}"))
+        .collect::<Vec<_>>()
+        .join(" · ")
+}
+
+/// The agent's name without the model it already shows separately.
+pub fn display_name(w: &Who) -> String {
+    w.model
+        .as_deref()
+        .and_then(|m| w.agent.strip_suffix(&format!(":{m}")))
+        .unwrap_or(&w.agent)
+        .to_string()
 }
 
 pub trait Recipe: Sync {
@@ -44,5 +89,25 @@ pub fn get(name: &str) -> Option<&'static dyn Recipe> {
         _ => None,
     }
 }
+
+/// The built-in HTML template a recipe renders into, if it has one.
+pub fn builtin_template(recipe: &str) -> Option<&'static str> {
+    match recipe {
+        "onepager" => Some(onepager::TEMPLATE),
+        "mock" => Some(mock::TEMPLATE),
+        _ => None,
+    }
+}
+
+/// Whether a user template has the slots the recipe needs.
+pub fn check_template(recipe: &str, text: &str) -> Result<(), String> {
+    match recipe {
+        "onepager" => onepager::check_template(text),
+        "mock" => mock::check_template(text),
+        other => Err(format!("{other} has no HTML template")),
+    }
+}
+
+pub const TEMPLATES: [&str; 2] = ["onepager", "mock"];
 
 pub const NAMES: [&str; 3] = ["onepager", "mock", "epic"];

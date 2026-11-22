@@ -54,7 +54,7 @@ enum Cmd {
     Debate(DebateArgs),
     /// Collaborate on an artifact: onepager, mock or epic
     #[command(
-        after_help = "Examples:\n  cadre collab onepager \"Spike: passkeys for sign-in\" --format html --out .\n  cadre collab onepager \"...\" --template ~/templates/spike.html\n  cadre collab mock \"Billing settings with a danger zone\" --out .\n  cadre collab epic \"Offline mode\" && cadre apply last --yes"
+        after_help = "Examples:\n  cadre collab onepager \"Should we move sign-in to passkeys?\" --format html --out .\n  cadre collab onepager \"...\" --template ~/cadre-templates/onepager.html\n  cadre collab mock \"Billing settings with a danger zone\" --shell web --out .\n  cadre collab epic \"Offline mode\" && cadre apply last --yes"
     )]
     Collab(CollabArgs),
     /// Create a collab epic's issues with bd (prints the plan unless --yes)
@@ -64,7 +64,7 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Show a finished run's result; re-render a one-pager with --format or --template
+    /// Show a finished run's result; re-render a one-pager or mock with --format or --template
     Show {
         run: String,
         #[arg(long)]
@@ -73,6 +73,14 @@ enum Cmd {
         template: Option<PathBuf>,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Write the built-in HTML templates to a folder so you can restyle them
+    #[command(
+        after_help = "Examples:\n  cadre templates export ~/cadre-templates\n  then set templates_dir = \"~/cadre-templates\" in your config"
+    )]
+    Templates {
+        #[command(subcommand)]
+        sub: TemplatesCmd,
     },
     /// Finish an interrupted run without repeating finished turns
     Resume { run: String },
@@ -92,6 +100,24 @@ enum Cmd {
     },
     /// Explain every agent that is not usable, and the fix
     Doctor,
+}
+
+#[derive(Subcommand)]
+enum TemplatesCmd {
+    /// Write onepager.html and mock.html into DIR (default ./cadre-templates)
+    Export {
+        dir: Option<PathBuf>,
+        /// Overwrite files that already exist
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Clone, Copy, ValueEnum)]
+enum ShellArg {
+    Web,
+    Desktop,
+    Mobile,
 }
 
 #[derive(Subcommand)]
@@ -157,9 +183,12 @@ struct CollabArgs {
     /// One-pager format
     #[arg(long)]
     format: Option<Format>,
-    /// Render the one-pager into your own HTML template
+    /// Render into your own HTML template (onepager or mock)
     #[arg(long)]
     template: Option<PathBuf>,
+    /// The mock's frame: a web app, a desktop app or a mobile app
+    #[arg(long)]
+    shell: Option<ShellArg>,
     /// Also copy the files here
     #[arg(long)]
     out: Option<PathBuf>,
@@ -233,6 +262,9 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
             template,
             out,
         } => cmd_show(&run, format, template, out, json),
+        Cmd::Templates {
+            sub: TemplatesCmd::Export { dir, force },
+        } => cmd_templates_export(dir, force, json),
         Cmd::Resume { run } => cmd_resume(&run, json),
         Cmd::Runs { limit } => cmd_runs(limit, json),
         Cmd::Schema { name } => {
@@ -366,25 +398,44 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
             ),
         )
     })?;
-    let template = a.template.or_else(|| {
-        if recipe.name() == "onepager" {
-            cfg.template.clone()
-        } else {
-            None
-        }
-    });
+    let template = a
+        .template
+        .or_else(|| {
+            if recipe.name() == "onepager" {
+                cfg.template.clone()
+            } else {
+                None
+            }
+        })
+        .or_else(|| {
+            cfg.templates_dir
+                .as_ref()
+                .map(|d| d.join(format!("{}.html", recipe.name())))
+                .filter(|p| p.exists())
+        });
     if let Some(t) = &template {
         let text = std::fs::read_to_string(t)
             .with_context(|| format!("reading template {}", t.display()))?;
-        recipes::onepager::check_template(&text)
+        recipes::check_template(recipe.name(), &text)
             .map_err(|e| exit(USAGE, format!("{}: {e}", t.display())))?;
+    }
+    if a.shell.is_some() && recipe.name() != "mock" {
+        return Err(exit(USAGE, "--shell applies to `collab mock`"));
     }
     let format = if template.is_some() {
         Format::Html
     } else {
         a.format.unwrap_or(cfg.format)
     };
-    let brief = read_input(a.brief, "brief")?;
+    let mut brief = read_input(a.brief, "brief")?;
+    if let Some(sh) = a.shell {
+        let (name, what) = match sh {
+            ShellArg::Web => ("web", "a web app in a browser"),
+            ShellArg::Desktop => ("desktop", "a native desktop app"),
+            ShellArg::Mobile => ("mobile", "a phone app"),
+        };
+        brief.push_str(&format!("\n\nMock it as {what}: set shell to {name}."));
+    }
     let (roster, _) = resolve_roster(&cfg, &a.common.agents)?;
     let lead = a
         .lead
@@ -421,6 +472,37 @@ fn finish_collab(cfg: &Config, store: &Store, inputs: &CollabInputs, json: bool)
     Ok(code)
 }
 
+fn cmd_templates_export(dir: Option<PathBuf>, force: bool, json: bool) -> Result<i32> {
+    let dir = dir.unwrap_or_else(|| PathBuf::from("cadre-templates"));
+    std::fs::create_dir_all(&dir).with_context(|| format!("creating {}", dir.display()))?;
+    let mut files = Vec::new();
+    for name in recipes::TEMPLATES {
+        let path = dir.join(format!("{name}.html"));
+        if path.exists() && !force {
+            return Err(exit(
+                USAGE,
+                format!("{} exists; pass --force to overwrite it", path.display()),
+            ));
+        }
+        files.push(path);
+    }
+    for (name, path) in recipes::TEMPLATES.iter().zip(&files) {
+        std::fs::write(path, recipes::builtin_template(name).expect("built-in"))?;
+    }
+    let abs = std::fs::canonicalize(&dir).unwrap_or(dir);
+    let v = json!({"schemaVersion": store::SCHEMA_VERSION, "files": files, "dir": abs});
+    print(&v, json, || {
+        for f in &files {
+            println!("{}", f.display());
+        }
+        println!(
+            "\nEdit the tokens at the top of each file, then add this to your config:\n  templates_dir = \"{}\"",
+            abs.display()
+        );
+    });
+    Ok(0)
+}
+
 fn cmd_resume(run: &str, json: bool) -> Result<i32> {
     guard_depth()?;
     let cfg = Config::load()?;
@@ -451,35 +533,46 @@ fn cmd_show(
     })?;
     let v: Value = serde_json::from_str(&text)?;
     if format.is_some() || template.is_some() {
-        if v["recipe"] != "onepager" {
+        let recipe = v["recipe"].as_str().unwrap_or("");
+        if !(recipe == "onepager" || (recipe == "mock" && format.is_none())) {
             return Err(exit(
                 USAGE,
-                "--format and --template apply to one-pager runs",
+                "--format applies to one-pager runs, and --template to one-pager and mock runs",
             ));
         }
         if let Some(t) = &template {
             let tt = std::fs::read_to_string(t)?;
-            recipes::onepager::check_template(&tt).map_err(|e| exit(USAGE, e))?;
+            recipes::check_template(recipe, &tt).map_err(|e| exit(USAGE, e))?;
         }
         let content: Value = serde_json::from_str(&std::fs::read_to_string(
             dir.join("out").join("content.json"),
         )?)?;
-        let agents: Vec<String> = v["participants"]
+        let lead = v["lead"]["label"].as_str().unwrap_or("");
+        let participants: Vec<recipes::Who> = v["participants"]
             .as_array()
             .into_iter()
             .flatten()
             .filter(|p| !p["draft"].as_str().unwrap_or("").starts_with("failed"))
-            .filter_map(|p| p["agent"].as_str().map(String::from))
+            .filter_map(|p| {
+                Some(recipes::Who {
+                    label: p["label"].as_str()?.to_string(),
+                    agent: p["agent"].as_str()?.to_string(),
+                    model: p["model"].as_str().map(String::from),
+                    lead: p["label"].as_str() == Some(lead),
+                })
+            })
             .collect();
         let opts = recipes::EmitOpts {
             format: format.unwrap_or(Format::Html),
             template,
             date: util::long_date(),
-            agents,
+            run: v["run"].as_str().unwrap_or("").to_string(),
+            elapsed_secs: None,
+            participants,
         };
         let dest = out.unwrap_or_else(|| dir.join("out"));
         std::fs::create_dir_all(&dest)?;
-        let files = recipes::get("onepager")
+        let files = recipes::get(recipe)
             .expect("built-in")
             .emit(&content, &dest, &opts)?;
         let r = json!({"schemaVersion": store::SCHEMA_VERSION, "files": files});
@@ -794,7 +887,7 @@ fn cmd_init(force: bool, json: bool) -> Result<i32> {
         }
         None => text.push_str("# judge = \"claude\"   # or \"panel\"\n"),
     }
-    text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"md\"     # one-pager format: md or html\n# template = \"~/templates/spike.html\"   # one-pager HTML template with {{content}}\n\n");
+    text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"md\"     # one-pager format: md or html\n# templates_dir = \"~/cadre-templates\"   # your onepager.html and mock.html (cadre templates export)\n\n");
     text.push_str("# Add any agent. The prompt goes on stdin unless an arg contains {prompt}.\n# [agents.my-agent]\n# kind = \"exec\"\n# command = \"my-agent\"\n# args = [\"--print\"]\n#\n# Or an OpenAI-compatible server:\n# [agents.my-server]\n# kind = \"http\"\n# api = \"openai\"\n# base_url = \"http://localhost:8000/v1\"\n# requires_model = true\n");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;

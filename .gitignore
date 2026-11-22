@@ -7,3 +7,10 @@
 *.gate.lock*
 
 /target
+
+# impeccable working material
+.impeccable/config.local.json
+.impeccable/review/
+.impeccable/mocks/
+.impeccable/brief-body.md
+.impeccable/questions/
