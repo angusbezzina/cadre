@@ -55,10 +55,14 @@ command = "agy"
 args = ["-p", "{prompt}", "--output-format", "json", "--disable-slash-commands", "--mode", "plan"]
 schema_args = ["--json-schema", "{schema}"]
 model_args = ["--model", "{model}"]
+# Headless agy auto-denies any shell command and then returns an empty
+# response, so deny them up front: it falls back to its own file tools
+# (grounded) and never executes anything (either mode).
+ungrounded_args = ["--settings", '{"permissions":{"deny":["command(*)"]}}']
+grounded_args = ["--settings", '{"permissions":{"deny":["command(*)"]}}']
 version_args = ["--version"]
 sessions = ["~/.gemini/antigravity-cli"]
 auto = true
-verified = false
 install_hint = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 signin_hint = "run `agy` once and sign in with Google"
 

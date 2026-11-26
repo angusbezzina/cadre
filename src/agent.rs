@@ -537,7 +537,15 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
             msg,
         ));
     }
-    parse_output(spec, &stdout, file_text, native)
+    parse_output(spec, &stdout, file_text, native).map_err(|mut e| {
+        // An agent that exits 0 with nothing to say usually explains why on
+        // stderr (a denied tool, a refused permission); keep that reason.
+        let why = stderr.trim();
+        if e.class == ErrorClass::BadOutput && e.message == "empty reply" && !why.is_empty() {
+            e.message = format!("empty reply: {}", tail(why, 600));
+        }
+        e
+    })
 }
 
 fn parse_output(

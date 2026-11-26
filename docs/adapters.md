@@ -9,7 +9,7 @@ Measured on 2026-11-20 (macOS, `cadre agents test` plus live runs). The flags in
 | ollama | 0.40.11 | HTTP `POST /api/chat` with `stream: false`; models from `/api/tags` | `format: <schema>` | n/a | llama3.2:3b 2.2 / 0.6 / 10.3 s; kimi-k3:cloud passes after one repair turn. glm-4.7-flash fails to load in Ollama itself (`tensor … not found`). |
 | lmstudio | — | OpenAI-compatible `POST /v1/chat/completions` | `response_format: json_schema` (strict). Reasoning models put the constrained output in `reasoning_content` with an empty `content`; cadre reads either | n/a | qwen3.5-9b passes plain and schema; the 24 KB prompt exceeds the context length the model was loaded with |
 | opencode | 2.3.0 | `opencode run --format json [-m provider/model] <prompt>`; NDJSON events, text in `type=text` → `/part/text`, errors in `type=error` → `/error/message` | none; schema in the prompt | The default model on this machine is deprecated upstream, so name one: `opencode:<provider/model>` | glm-5p3-flash 2.4 / 3.1 / 1.4 s |
-| agy | not installed | From the docs: `agy -p <prompt> --output-format json --mode plan`; result in `/response`, `/structured_output`, `/error` | `--json-schema` | unverified; headless uses cached credentials from one interactive sign-in | — |
+| agy | 1.5.17 | `agy -p <prompt> --output-format json --disable-slash-commands --mode plan --settings '{"permissions":{"deny":["command(*)"]}}'`; result in `/structured_output`, `/response`, `/error` | `--json-schema` | Headless agy auto-denies shell commands and then returns an empty `response` (stderr: "no output produced — a tool required the \"command\" permission"). Denying `command(*)` up front makes it use its own file tools instead, and it never executes. `--mode plan` is ignored with `--disable-slash-commands`. | gemini-4-neon-high 4.3 / 5.4 / 4.8 s |
 | gemini | not installed | From the README: `gemini -p <prompt> --output-format json` → `/response` | none known | Since 2026-06-18 Gemini CLI serves enterprise Code Assist only; Google AI Pro/Ultra plans moved to `agy` | — |
 
 ## The minimum an agent must meet
@@ -25,4 +25,5 @@ A command that reads a prompt on stdin (or takes it as an argument), writes an a
 - Debate (claude, codex, kimi-k3:cloud; one rebuttal round; claude judging): **36 s**, consensus.
 - One-pager (same three agents, HTML): **6 min 13 s**. Codex's draft alone took 111 s.
 - Mock (claude, codex, kimi-k3:cloud): **8 min 9 s**; Kimi's draft took 333 s; every check passed without a fix pass.
+- Debate grounded in a repo (claude, codex, agy:gemini-4-neon-high; two rebuttal rounds; panel judge): **7 min 10 s**, consensus.
 - Epic (claude, codex): **5 min 31 s**; `cadre apply --yes` created 1 epic, 3 features, 4 tasks and 3 dependencies.
