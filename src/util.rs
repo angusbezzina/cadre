@@ -337,14 +337,27 @@ fn links(e: &str) -> String {
             let target = &after[close + 2..];
             let end = target.find(')')?;
             let url = &target[..end];
-            let ok = (url.starts_with("https://") || url.starts_with("http://"))
-                && !url.contains(char::is_whitespace);
+            let web = url.starts_with("https://") || url.starts_with("http://");
+            // Agents grounded in a repo cite files as /abs/path or /abs/path:line.
+            let file = url.starts_with('/') && !url.starts_with("//");
+            let ok = (web || file) && !url.contains(char::is_whitespace);
             ok.then(|| (&after[..close], url, open + 1 + close + 2 + end + 1))
         });
         match parsed {
             Some((text, url, used)) => {
+                let href = if url.starts_with('/') {
+                    let path = url
+                        .rsplit_once(':')
+                        .filter(|(_, n)| {
+                            !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit() || b == b'-')
+                        })
+                        .map_or(url, |(p, _)| p);
+                    format!("file://{path}")
+                } else {
+                    url.to_string()
+                };
                 out.push_str(&rest[..open]);
-                out.push_str(&format!("<a href=\"{url}\">{text}</a>"));
+                out.push_str(&format!("<a href=\"{href}\" title=\"{url}\">{text}</a>"));
                 rest = &rest[used..];
             }
             None => {
@@ -405,7 +418,15 @@ mod tests {
     fn inline_html_links_only_web_urls() {
         assert_eq!(
             inline_html("see [NIST](https://x.gov/a?b=1&c=2) and [x](javascript:alert(1))"),
-            "see <a href=\"https://x.gov/a?b=1&amp;c=2\">NIST</a> and [x](javascript:alert(1))"
+            "see <a href=\"https://x.gov/a?b=1&amp;c=2\" title=\"https://x.gov/a?b=1&amp;c=2\">NIST</a> and [x](javascript:alert(1))"
+        );
+    }
+
+    #[test]
+    fn inline_html_links_local_files_without_the_line() {
+        assert_eq!(
+            inline_html("[Rule](/repo/rules/a.yaml:21) and [Dir](/repo/src) and [x](//evil)"),
+            "<a href=\"file:///repo/rules/a.yaml\" title=\"/repo/rules/a.yaml:21\">Rule</a> and <a href=\"file:///repo/src\" title=\"/repo/src\">Dir</a> and [x](//evil)"
         );
     }
 

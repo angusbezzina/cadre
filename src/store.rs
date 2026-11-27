@@ -12,7 +12,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 
-pub const SCHEMA_VERSION: u32 = 1;
+pub const SCHEMA_VERSION: u32 = 2;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ContextDoc {
@@ -32,6 +32,15 @@ pub struct DebateInputs {
     pub grounded: bool,
     pub cwd: PathBuf,
     pub timeout_secs: u64,
+    /// Where to copy the HTML report, besides the run's out/.
+    #[serde(default)]
+    pub out: Option<PathBuf>,
+    /// How much of the result to show.
+    #[serde(default)]
+    pub length: crate::limits::Length,
+    /// The limits the run was asked under; resume keeps them.
+    #[serde(default)]
+    pub limits: crate::limits::Limits,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -68,6 +77,9 @@ pub struct TurnRecord {
     pub error: Option<AgentError>,
     pub duration_ms: u64,
     pub repaired: bool,
+    /// Still over a length limit after the repair turn, so cadre cut it.
+    #[serde(default)]
+    pub trimmed: bool,
 }
 
 pub struct Store {
@@ -243,6 +255,7 @@ fn human(ev: &Value) {
             for (k, word) in [
                 ("cached", " (cached)"),
                 ("repaired", " (repaired)"),
+                ("trimmed", " (trimmed to its limits)"),
                 ("degraded", " (degraded: raw text kept)"),
             ] {
                 if ev[k].as_bool() == Some(true) {

@@ -1,7 +1,13 @@
 pub const PRIME: &str = "cadre: convene the AI agents on this machine to debate or collaborate.
 
-Debate a question; the result names the winning agent and model, the rationale and the logic:
+Debate a question; the result is a decision, the arguments for it and the counterarguments
+against it (each answered or open), the winning agent and model, and the scores:
   cadre debate \"Should we shard the events table now?\" --json
+  cadre debate \"...\" --length short|page|full   (how much is shown; default page; JSON is whole)
+  cadre debate \"...\" --limit decision=60,claims=3   (word limits; `[limits]` in config sets them)
+    limit keys (words unless items): decision 40, arguments 5 items, argument 30,
+    counterarguments 3 items, counterargument 30, position 60, claims 4 items, claim 40,
+    response 80, reason 30; 0 turns one off
   cadre debate - --agents claude,codex,ollama:glm-4.7-flash --rounds 2 --json < question.md
 Collaborate on an artifact (onepager | mock | epic):
   cadre collab onepager \"Spike: move auth to passkeys\" --format html --out . --json
@@ -15,7 +21,8 @@ Contract (with --json):
   stdout: one JSON object (cadre schema verdict|collab); stderr: NDJSON progress events.
   exit: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 130 cancelled.
   runs: ~/.local/state/cadre/runs/<id>/ (events.ndjson, turns/, result.json, out/).
-  `cadre show <id|last>` re-prints a result; `cadre resume <id>` finishes an interrupted run.
+  `cadre show <id|last> [--length full]` re-prints a result and its report, with no new calls;
+  `cadre resume <id>` finishes an interrupted run.
 Agents: `cadre agents` lists what is installed; `cadre agents use a b c` sets the roster;
 `cadre agents test <agent>` checks one; any CLI or OpenAI-compatible server can be added as
 an [agents.<name>] table in ~/.config/cadre/config.toml (`cadre init` writes a starter).

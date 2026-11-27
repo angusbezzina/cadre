@@ -202,6 +202,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
         &recipe.schema(),
         &|_| draft_prompt.clone(),
         &validate_content,
+        None,
     )?;
     let mut drafts: Vec<Draft> = Vec::new();
     let mut draft_status: BTreeMap<String, String> = BTreeMap::new();
@@ -273,6 +274,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
         &reviews_schema(),
         &critique_prompt,
         &typed::<Reviews>,
+        None,
     )?;
     let mut reviews: Vec<(String, Review)> = Vec::new();
     for (p, out) in alive.iter().zip(reviews_out) {
@@ -340,6 +342,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
             &prompt,
             &synth_schema(recipe),
             &validate_synth,
+            None,
         );
         ctx.store
             .emit(json!({"type": "phase_finished", "phase": "synthesis"}));
@@ -398,6 +401,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
             &prompt,
             &synth_schema(recipe),
             &validate_synth,
+            None,
         );
         ctx.store
             .emit(json!({"type": "phase_finished", "phase": "fix"}));
@@ -545,6 +549,7 @@ fn run_checks(
         &checks_schema(),
         &prompt_for,
         &typed::<Checks>,
+        None,
     )?;
     let mut agg: Vec<CheckOut> = checks
         .iter()

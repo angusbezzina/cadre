@@ -29,6 +29,9 @@ struct FileConfig {
     format: Option<Format>,
     template: Option<String>,
     templates_dir: Option<String>,
+    length: Option<crate::limits::Length>,
+    #[serde(default)]
+    limits: BTreeMap<String, usize>,
     #[serde(default)]
     agents: BTreeMap<String, toml::Table>,
 }
@@ -43,6 +46,10 @@ pub struct Config {
     pub template: Option<PathBuf>,
     /// A folder of templates named after their recipe (onepager.html, mock.html).
     pub templates_dir: Option<PathBuf>,
+    /// How much of a debate's result to show (`length`).
+    pub length: crate::limits::Length,
+    /// Word and item limits for debate answers (`[limits]`).
+    pub limits: crate::limits::Limits,
     pub agents: BTreeMap<String, AgentSpec>,
     pub user_path: PathBuf,
 }
@@ -70,13 +77,13 @@ impl Config {
         let user_path = user_config_path();
         let mut layers = Vec::new();
         if user_path.exists() {
-            layers.push(parse_file(&user_path)?);
+            layers.push((user_path.clone(), parse_file(&user_path)?));
         }
         let project = std::env::current_dir()
             .unwrap_or_default()
             .join(".cadre.toml");
         if project.exists() && project != user_path {
-            layers.push(parse_file(&project)?);
+            layers.push((project.clone(), parse_file(&project)?));
         }
         let mut cfg = Config {
             roster: None,
@@ -87,10 +94,12 @@ impl Config {
             format: Format::Md,
             template: None,
             templates_dir: None,
+            length: crate::limits::Length::default(),
+            limits: crate::limits::Limits::default(),
             agents: BTreeMap::new(),
             user_path,
         };
-        for l in layers {
+        for (path, l) in layers {
             if l.roster.is_some() {
                 cfg.roster = l.roster;
             }
@@ -114,6 +123,14 @@ impl Config {
             }
             if let Some(t) = l.templates_dir {
                 cfg.templates_dir = Some(crate::util::expand_home(&t));
+            }
+            if let Some(len) = l.length {
+                cfg.length = len;
+            }
+            for (k, n) in l.limits {
+                cfg.limits
+                    .set(&k, n)
+                    .map_err(|e| exit(USAGE, format!("{}: [limits] {e}", path.display())))?;
             }
             for (name, t) in l.agents {
                 let e = tables.entry(name).or_default();

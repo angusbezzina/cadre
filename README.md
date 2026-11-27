@@ -13,11 +13,30 @@ cadre collab epic "Offline mode for the iOS app" && cadre apply last --yes
 
 ## Install
 
+macOS or Linux (on Windows, use WSL). No Rust needed:
+
 ```
-cargo install --path .
+curl -fsSL https://raw.githubusercontent.com/angusbezzina/cadre/main/install.sh | sh
+```
+
+or with Rust: `cargo install --git https://github.com/angusbezzina/cadre`. Then:
+
+```
 cadre agents          # what is installed and usable
 cadre init            # writes ~/.config/cadre/config.toml with your roster and judge
+cadre skill install   # teaches Claude Code, Codex and Antigravity to use cadre
 ```
+
+### Use it from your agent
+
+`cadre skill install` writes cadre's skill where each agent on the machine looks for one: `~/.claude/skills`, `~/.gemini/config/skills` (Antigravity) and the shared `~/.agents/skills` (Codex and other agents that follow it). The skill comes from the binary, so it always matches the version you run; rerun the command after an upgrade. `cadre skill` prints it.
+
+Other ways to get the same skill:
+
+- Claude Code plugin: `/plugin install cadre --marketplace angusbezzina/cadre`.
+- The skills installer: `npx skills add angusbezzina/cadre --skill cadre`.
+
+Either way the agent drives the `cadre` binary, so install that first. cadre runs the agent CLIs signed in on your machine, so it works from local agents, not from a chat in a browser.
 
 ## Debate
 
@@ -25,7 +44,33 @@ cadre init            # writes ~/.config/cadre/config.toml with your roster and 
 2. **Rebuttal** (`--rounds`, default 1). Each agent sees the others' positions anonymously (participant A, B, C), answers the strongest objection, and then holds, revises or concedes, citing what moved it. Rounds stop early once positions converge.
 3. **Judging.** The judge reads an anonymised transcript and scores evidence, logic, the objection handled and practicality (0 to 10 each), then picks `winner`, `consensus` or `tie`.
 
-The result names the winning agent and its model, the rationale, the decisive logic in order, what was conceded, the strongest dissent, and every score.
+The result leads with the **decision**: the answer to the question, with the clause that decides it in bold. Under it are the **arguments** that decide it, strongest first and with who made each, and the **counterarguments** against it, each with who raised it, how the debate answered it, and whether it is answered or still open. Then the winning agent and its model, what was conceded, and every score. A tie states the options and what would settle between them.
+
+Every debate also writes `debate.html`, a report of the same result (`--out DIR` copies it).
+
+### Length and limits
+
+`--length` chooses how much you see. The JSON always holds the whole result.
+
+| `--length` | Shows |
+| --- | --- |
+| `short` | The decision, its three strongest arguments and the top counterargument. |
+| `page` (default) | Every argument and counterargument, the scores and who judged: one printed page. |
+| `full` | The page, then what was conceded, the judges' reasons and every turn of the debate. |
+
+`cadre show <run> --length full` re-renders a finished run, with no new calls. Set your default with `length = "short"` in the config.
+
+Every answer has a length limit. An answer over one is sent back once to be shortened, then cut at a sentence; a cut is noted in the run. The defaults, in words unless they count items:
+
+| Limit | Default | Limit | Default |
+| --- | --- | --- | --- |
+| `decision` | 40 | `position` | 60 |
+| `arguments` (items) | 5 | `claims` (items) | 4 |
+| `argument` | 30 | `claim` | 40 |
+| `counterarguments` (items) | 3 | `response` | 80 |
+| `counterargument` | 30 | `reason` (each score's) | 30 |
+
+Change them for every run in a `[limits]` table in the config, or for one run with `--limit decision=60,claims=3`. `0` turns a limit off. A link's target doesn't count, so file citations cost only their label.
 
 **The judge** is `--judge`, else your configured `judge`, else your most-used agent (session files modified in the last 30 days, metadata only), else the first agent in the roster. When the judge also debated, the verdict says so, because models tend to favour their own arguments. `--judge panel` has every participant judge and drops the scores each gives itself.
 
@@ -74,11 +119,17 @@ Built-in presets: `claude`, `codex`, `agy` (Antigravity CLI: Google AI Pro/Ultra
 
 Any other agent is a config entry; see [docs/agents.md](docs/agents.md). `cadre agents test <agent>` checks that one works: signed in, structured output, and a 24 KB prompt.
 
+## Licence
+
+MIT or Apache 2.0, at your choice ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+
 ## Development
 
 ```
 cargo test            # unit tests + end-to-end runs against scripted agents (no model, no network)
 cargo clippy --all-targets
 ```
+
+A tag `v*` builds the release binaries for macOS and Linux and publishes them with their checksums (`.github/workflows/release.yml`).
 
 Adapter notes from the probes are in [docs/adapters.md](docs/adapters.md).

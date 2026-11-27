@@ -280,7 +280,7 @@ pub fn test(agent: &Agent, timeout: Duration, scratch: &Path) -> TestReport {
                 .as_i64()
                 .ok_or_else(|| "sum is not an integer".to_string())
         };
-        let (pass, detail) = match ask_structured(agent, &sreq, &validate) {
+        let (pass, detail) = match ask_structured(agent, &sreq, &validate, None) {
             Structured::Ok {
                 value, repaired, ..
             } => (

@@ -5,9 +5,12 @@ mod debate;
 mod discover;
 mod engine;
 mod exit;
+mod limits;
 mod prime;
 mod recipes;
+mod report;
 mod schema;
+mod skill;
 mod store;
 mod structured;
 mod usage;
@@ -17,6 +20,7 @@ use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand, ValueEnum};
 use config::{set_top_level, toml_list, Config, Format};
 use exit::{exit, NO_AGENTS, USAGE};
+use limits::Length;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Read};
 use std::path::PathBuf;
@@ -64,15 +68,26 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Show a finished run's result; re-render a one-pager or mock with --format or --template
+    /// Show a finished run's result; re-render a one-pager, mock or debate report with --format or --template
     Show {
         run: String,
+        /// A debate: re-render the terminal output and debate.html at this length
+        #[arg(long)]
+        length: Option<Length>,
         #[arg(long)]
         format: Option<Format>,
         #[arg(long)]
         template: Option<PathBuf>,
         #[arg(long)]
         out: Option<PathBuf>,
+    },
+    /// Print the skill that teaches an agent to use cadre; `install` writes it for the agents here
+    #[command(
+        after_help = "Examples:\n  cadre skill                  print SKILL.md\n  cadre skill install          write it for every agent installed here\n  cadre skill install --agents claude --dry-run"
+    )]
+    Skill {
+        #[command(subcommand)]
+        sub: Option<SkillCmd>,
     },
     /// Write the built-in HTML templates to a folder so you can restyle them
     #[command(
@@ -132,6 +147,19 @@ enum AgentsCmd {
     Rank,
 }
 
+#[derive(Subcommand)]
+enum SkillCmd {
+    /// Write SKILL.md where each agent looks for skills (rewrites only what changed)
+    Install {
+        /// Only these: shared (Codex and others reading ~/.agents/skills), claude, agy
+        #[arg(long, value_delimiter = ',')]
+        agents: Vec<String>,
+        /// Say what would be written, and write nothing
+        #[arg(long)]
+        dry_run: bool,
+    },
+}
+
 #[derive(Clone, Copy, ValueEnum)]
 enum SchemaName {
     Verdict,
@@ -167,6 +195,15 @@ struct DebateArgs {
     /// Judge: an agent, or `panel`. Default: your configured judge, else your most-used agent
     #[arg(long)]
     judge: Option<String>,
+    /// Also copy the HTML report (debate.html) here
+    #[arg(long)]
+    out: Option<PathBuf>,
+    /// How much of the result to show: short, page or full (default: your configured length, else page)
+    #[arg(long)]
+    length: Option<Length>,
+    /// Override a length limit for this run, e.g. decision=60 or claims=3 (0 turns one off; repeatable or comma-separated)
+    #[arg(long = "limit", value_delimiter = ',', value_name = "KEY=WORDS")]
+    limits: Vec<String>,
 }
 
 #[derive(Args)]
@@ -258,10 +295,30 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
         }
         Cmd::Show {
             run,
+            length,
             format,
             template,
             out,
-        } => cmd_show(&run, format, template, out, json),
+        } => cmd_show(&run, length, format, template, out, json),
+        Cmd::Skill { sub: None } => {
+            print!("{}", skill::SKILL);
+            Ok(0)
+        }
+        Cmd::Skill {
+            sub: Some(SkillCmd::Install { agents, dry_run }),
+        } => {
+            let done = skill::install(&agents, dry_run).map_err(|e| exit(USAGE, e))?;
+            let v = json!({"schemaVersion": store::SCHEMA_VERSION, "skill": "cadre", "installed": done});
+            print(&v, json, || {
+                for i in &done {
+                    println!("{:<13} {:<7} {}", i.status, i.agent, i.path.display());
+                }
+                if !dry_run && done.iter().any(|i| i.status != "unchanged") {
+                    println!("Restart a running agent to load the skill.");
+                }
+            });
+            Ok(0)
+        }
         Cmd::Templates {
             sub: TemplatesCmd::Export { dir, force },
         } => cmd_templates_export(dir, force, json),
@@ -356,6 +413,12 @@ fn cmd_debate(a: DebateArgs, json: bool) -> Result<i32> {
     let question = read_input(a.question, "question")?;
     let (roster, _) = resolve_roster(&cfg, &a.common.agents)?;
     let (judge, judge_source) = usage::resolve_judge(&cfg, a.judge, &roster);
+    let mut limits = cfg.limits.clone();
+    for pair in &a.limits {
+        limits
+            .set_pair(pair)
+            .map_err(|e| exit(USAGE, format!("--limit {e}")))?;
+    }
     if judge != "panel" {
         cfg.agent(&judge)?;
     }
@@ -369,18 +432,30 @@ fn cmd_debate(a: DebateArgs, json: bool) -> Result<i32> {
         grounded: a.common.grounded,
         cwd: std::env::current_dir()?,
         timeout_secs: a.common.timeout.unwrap_or(cfg.timeout_secs),
+        out: a
+            .out
+            .map(|o| std::env::current_dir().map(|c| c.join(&o)).unwrap_or(o)),
+        length: a.length.unwrap_or(cfg.length),
+        limits,
     };
     let store = Store::create(&RunInputs::Debate(inputs.clone()), json)?;
     finish_debate(&cfg, &store, &inputs, json)
 }
 
 fn finish_debate(cfg: &Config, store: &Store, inputs: &DebateInputs, json: bool) -> Result<i32> {
-    let (verdict, code) = debate::run(cfg, store, inputs)?;
+    let started = std::time::Instant::now();
+    let (mut verdict, code) = debate::run(cfg, store, inputs)?;
+    let elapsed = Some(started.elapsed().as_secs());
+    let mut report = report::write(&store.dir, &verdict, &store.out_dir(), elapsed)?;
+    if let Some(dest) = &inputs.out {
+        report = report::write(&store.dir, &verdict, dest, elapsed)?;
+    }
+    verdict.files = vec![report.display().to_string()];
     let v = serde_json::to_value(&verdict)?;
     store.save_result(&v)?;
     print(&v, json, || {
         eprintln!();
-        debate::print_human(&verdict)
+        debate::print_human(&verdict, verdict.length)
     });
     Ok(code)
 }
@@ -516,6 +591,7 @@ fn cmd_resume(run: &str, json: bool) -> Result<i32> {
 
 fn cmd_show(
     run: &str,
+    length: Option<Length>,
     format: Option<Format>,
     template: Option<PathBuf>,
     out: Option<PathBuf>,
@@ -532,6 +608,45 @@ fn cmd_show(
         )
     })?;
     let v: Value = serde_json::from_str(&text)?;
+    if v["kind"] == "debate" {
+        let rerender = length.is_some() || format.is_some() || out.is_some();
+        if template.is_some() || matches!(format, Some(Format::Md)) {
+            return Err(exit(
+                USAGE,
+                "a debate re-renders as HTML only: `cadre show <run> --length short|page|full`",
+            ));
+        }
+        let mut verdict: debate::Verdict = match serde_json::from_value(v.clone()) {
+            Ok(verdict) => verdict,
+            Err(_) if !rerender => {
+                print(&v, json, || {
+                    println!("{}", serde_json::to_string_pretty(&v).unwrap_or_default())
+                });
+                return Ok(0);
+            }
+            Err(e) => {
+                return Err(exit(
+                    USAGE,
+                    format!(
+                    "run {} was made by an older cadre (schema {}) and cannot be re-rendered: {e}",
+                    dir.display(),
+                    v["schemaVersion"]
+                ),
+                ))
+            }
+        };
+        if rerender {
+            verdict.length = length.unwrap_or(verdict.length);
+            let dest = out.unwrap_or_else(|| dir.join("out"));
+            let path = report::write(&dir, &verdict, &dest, None)?;
+            verdict.files = vec![path.display().to_string()];
+        }
+        let shown = serde_json::to_value(&verdict)?;
+        print(&shown, json, || {
+            debate::print_human(&verdict, verdict.length)
+        });
+        return Ok(0);
+    }
     if format.is_some() || template.is_some() {
         let recipe = v["recipe"].as_str().unwrap_or("");
         if !(recipe == "onepager" || (recipe == "mock" && format.is_none())) {
@@ -584,11 +699,6 @@ fn cmd_show(
         return Ok(0);
     }
     print(&v, json, || match v["kind"].as_str() {
-        Some("debate") => {
-            if let Ok(verdict) = serde_json::from_value::<debate::Verdict>(v.clone()) {
-                debate::print_human(&verdict)
-            }
-        }
         Some("collab") => {
             if let Ok(r) = serde_json::from_value::<collab::CollabResult>(v.clone()) {
                 collab::print_human(&r)
@@ -888,6 +998,13 @@ fn cmd_init(force: bool, json: bool) -> Result<i32> {
         None => text.push_str("# judge = \"claude\"   # or \"panel\"\n"),
     }
     text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"md\"     # one-pager format: md or html\n# templates_dir = \"~/cadre-templates\"   # your onepager.html and mock.html (cadre templates export)\n\n");
+    text.push_str("# How much of a debate's result to show: short (the decision, three arguments, one\n# counterargument), page (the whole brief and the scores) or full (every turn too).\n# length = \"page\"\n\n");
+    text.push_str("# Word limits for debate answers, and how many items a list may hold. An answer over\n# a limit is sent back once, then cut at a sentence. 0 turns a limit off. These are the\n# defaults; uncomment one to change it, or use `--limit key=n` for one run.\n# [limits]\n");
+    let defaults = toml::to_string(&limits::Limits::default()).unwrap_or_default();
+    for line in defaults.lines() {
+        text.push_str(&format!("# {line}\n"));
+    }
+    text.push('\n');
     text.push_str("# Add any agent. The prompt goes on stdin unless an arg contains {prompt}.\n# [agents.my-agent]\n# kind = \"exec\"\n# command = \"my-agent\"\n# args = [\"--print\"]\n#\n# Or an OpenAI-compatible server:\n# [agents.my-server]\n# kind = \"http\"\n# api = \"openai\"\n# base_url = \"http://localhost:8000/v1\"\n# requires_model = true\n");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
@@ -932,13 +1049,19 @@ fn output_schema(name: SchemaName) -> Value {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "cadre debate verdict",
             "type": "object",
-            "required": ["schemaVersion", "run", "kind", "question", "outcome", "winner", "rationale", "logic", "scores", "judge", "participants"],
+            "required": ["schemaVersion", "run", "kind", "question", "outcome", "winner", "decision", "arguments", "counterarguments", "scores", "judge", "participants", "length", "limits"],
             "properties": {
-                "schemaVersion": {"const": 1},
+                "schemaVersion": {"const": store::SCHEMA_VERSION},
                 "run": str_, "kind": {"const": "debate"}, "question": str_,
                 "outcome": {"enum": ["winner", "consensus", "tie"]},
                 "winner": agent_ref,
-                "rationale": str_, "logic": strs, "conceded": strs, "dissent": str_,
+                "decision": str_,
+                "arguments": {"type": "array", "items": {"type": "object", "required": ["point", "by"], "properties": {"point": str_, "by": {"type": "array", "items": agent_ref}}}},
+                "counterarguments": {"type": "array", "items": {"type": "object", "required": ["point", "by", "response", "status"], "properties": {
+                    "point": str_, "by": {"type": "array", "items": agent_ref}, "response": str_, "status": {"enum": ["answered", "open"]}}}},
+                "conceded": strs,
+                "length": {"enum": ["short", "page", "full"]},
+                "limits": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
                 "scores": {"type": "array", "items": {"type": "object", "properties": {
                     "agent": str_, "model": nullable, "label": str_, "total": {"type": "number"},
                     "evidence": {"type": "number"}, "logic": {"type": "number"}, "objection": {"type": "number"},
@@ -947,7 +1070,7 @@ fn output_schema(name: SchemaName) -> Value {
                 "participants": {"type": "array", "items": {"type": "object", "properties": {
                     "label": str_, "agent": str_, "model": nullable, "final_position": str_,
                     "final_stance": {"enum": ["hold", "revise", "concede", null]}, "degraded": {"type": "boolean"}, "failed": nullable}}},
-                "rounds_run": {"type": "integer"}, "run_dir": str_
+                "rounds_run": {"type": "integer"}, "files": strs, "run_dir": str_
             }
         }),
         SchemaName::Collab => json!({
@@ -956,7 +1079,7 @@ fn output_schema(name: SchemaName) -> Value {
             "type": "object",
             "required": ["schemaVersion", "run", "kind", "recipe", "lead", "files", "checks", "remaining_failures"],
             "properties": {
-                "schemaVersion": {"const": 1},
+                "schemaVersion": {"const": store::SCHEMA_VERSION},
                 "run": str_, "kind": {"const": "collab"}, "recipe": {"enum": ["onepager", "mock", "epic"]}, "brief": str_,
                 "lead": agent_ref,
                 "participants": {"type": "array", "items": {"type": "object", "properties": {"label": str_, "agent": str_, "model": nullable, "draft": str_}}},
@@ -972,10 +1095,10 @@ fn output_schema(name: SchemaName) -> Value {
             "type": "object",
             "required": ["schemaVersion", "run", "ts", "type"],
             "properties": {
-                "schemaVersion": {"const": 1}, "run": str_, "ts": str_,
+                "schemaVersion": {"const": store::SCHEMA_VERSION}, "run": str_, "ts": str_,
                 "type": {"enum": ["run_started", "phase_started", "turn_started", "turn_finished", "turn_failed", "phase_finished", "note", "run_finished"]},
                 "phase": str_, "agent": str_, "label": str_, "agents": strs,
-                "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"},
+                "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"}, "trimmed": {"type": "boolean"},
                 "class": {"enum": ["not_installed", "not_signed_in", "rate_limited", "timeout", "bad_output", "cancelled", "failed"]},
                 "message": str_, "model": nullable, "outcome": any, "winner": any
             }

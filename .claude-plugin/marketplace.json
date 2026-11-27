@@ -1,0 +1,15 @@
+{
+  "name": "cadre",
+  "owner": {
+    "name": "angusbezzina",
+    "url": "https://github.com/angusbezzina"
+  },
+  "description": "cadre: convene the AI agents on your machine to debate or collaborate.",
+  "plugins": [
+    {
+      "name": "cadre",
+      "source": "./",
+      "description": "Debate a question with the other agents on your machine and get a decision with its arguments and counterarguments."
+    }
+  ]
+}

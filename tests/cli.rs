@@ -83,8 +83,11 @@ fn rebuttal(stance: &str, p: &str) -> Value {
 
 fn judgement(outcome: &str, winner: &str, scores: &[(&str, f64)]) -> Value {
     json!({
-        "outcome": outcome, "winner": winner, "rationale": "Because B is right.",
-        "logic": ["first", "second"], "conceded": ["A conceded latency"], "dissent": "Cost.",
+        "outcome": outcome, "winner": winner,
+        "decision": "Use **SQLite** until writes outgrow one machine.",
+        "arguments": [{"point": "One file is enough at this size.", "by": ["B"]}, {"point": "Migration later is cheap.", "by": "B, C"}],
+        "counterarguments": [{"point": "Concurrent writers will block.", "by": ["A"], "response": "Writes are rare here.", "status": "answered"}, {"point": "Backups need care.", "by": ["C"], "response": "Untested.", "status": "open"}],
+        "conceded": ["A conceded latency"],
         "scores": scores.iter().map(|(l, s)| json!({"participant": l, "evidence": s, "logic": s, "objection": s, "practicality": s, "reason": "r"})).collect::<Vec<_>>()
     })
 }
@@ -136,12 +139,255 @@ fn debate_names_the_winner_and_its_model() {
     assert_eq!(v["scores"][0]["total"], 36.0);
     assert_eq!(v["judge"]["was_participant"], true);
     assert_eq!(v["rounds_run"], 1);
-    assert_eq!(v["logic"].as_array().unwrap().len(), 2);
+    assert_eq!(v["arguments"].as_array().unwrap().len(), 2);
+    assert!(v["decision"].as_str().unwrap().contains("**SQLite**"));
+    // "B, C" as one string still names two agents.
+    assert_eq!(v["arguments"][1]["by"].as_array().unwrap().len(), 2);
+    assert_eq!(v["arguments"][1]["by"][1]["agent"], "f3:f3-model");
+    assert_eq!(v["counterarguments"][1]["status"], "open");
+    assert_eq!(v["length"], "page");
+    assert_eq!(v["limits"]["decision"], 40);
+    assert!(v.get("rationale").is_none());
     let ev = events(&o);
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 1));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 2));
+
+    let report = v["files"][0].as_str().expect("a debate lists its report");
+    assert!(report.ends_with("out/debate.html"), "{report}");
+    let html = std::fs::read_to_string(report).unwrap();
+    for part in [
+        "Which store?",
+        "Use <strong>SQLite</strong> until",
+        "Counterarguments",
+        "Still open",
+        "Scores",
+        "--length full",
+    ] {
+        assert!(html.contains(part), "the page report is missing {part}");
+    }
+    assert!(
+        !html.contains("{{"),
+        "an unfilled slot is left in the report"
+    );
+    assert!(
+        !html.contains("id=\"opening\""),
+        "the page report holds the transcript"
+    );
+
+    let run = v["run"].as_str().unwrap();
+    let o = env.cadre(&["--json", "show", run, "--length", "full", "--out", "again"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let shown = stdout_json(&o);
+    assert_eq!(shown["length"], "full");
+    let full = std::fs::read_to_string(env.dir.join("work/again/debate.html")).unwrap();
+    for part in [
+        "id=\"opening\"",
+        "Rebuttal round 1",
+        "Judging",
+        "Use SQLite",
+        "Conceded",
+    ] {
+        assert!(full.contains(part), "the full report is missing {part}");
+    }
+}
+
+#[test]
+fn length_chooses_what_the_terminal_and_report_show() {
+    let env = Env::new("length");
+    env.config(&three_fakes(
+        &env,
+        judgement("winner", "B", &[("A", 6.0), ("B", 9.0), ("C", 5.0)]),
+    ));
+    let o = env.cadre(&[
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f1",
+        "--length",
+        "short",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let short = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(short.starts_with("Decision\n  Use SQLite until"), "{short}");
+    assert!(short.contains("Concurrent writers will block."));
+    assert!(short.contains("Answered: Writes are rare here."));
+    assert!(
+        !short.contains("Backups need care."),
+        "short shows one counterargument"
+    );
+    assert!(!short.contains("Scores"), "short shows no scores");
+    assert!(short.contains("--length page"));
+
+    let page = env.cadre(&["show", "last"]);
+    let page = String::from_utf8_lossy(&page.stdout).to_string();
+    assert!(page.starts_with("Decision\n"), "{page}");
+    assert!(
+        !page.contains("Backups need care."),
+        "show keeps the run's length"
+    );
+
+    let page = env.cadre(&["show", "last", "--length", "page"]);
+    let page = String::from_utf8_lossy(&page.stdout).to_string();
+    assert!(page.contains("Backups need care."));
+    assert!(page.contains("Still open: Untested."));
+    assert!(page.contains("Scores (out of 40)"));
+    assert!(!page.contains("Final positions"));
+
+    let full = env.cadre(&["show", "last", "--length", "full"]);
+    let full = String::from_utf8_lossy(&full.stdout).to_string();
+    for part in [
+        "Conceded",
+        "Why the scores",
+        "Final positions",
+        "Use Postgres",
+    ] {
+        assert!(full.contains(part), "full is missing {part}");
+    }
+    let html = std::fs::read_to_string(
+        env.dir
+            .join("state/runs")
+            .read_dir()
+            .unwrap()
+            .flatten()
+            .next()
+            .unwrap()
+            .path()
+            .join("out/debate.html"),
+    )
+    .unwrap();
+    assert!(
+        html.contains("Rebuttal round 1"),
+        "show --length full re-renders the report"
+    );
+}
+
+fn long(n: usize) -> String {
+    vec!["word"; n].join(" ") + "."
+}
+
+#[test]
+fn an_answer_over_its_limits_is_sent_back_once_then_cut() {
+    let env = Env::new("limits");
+    let judge = judgement("winner", "B", &[("A", 6.0), ("B", 9.0), ("C", 5.0)]);
+    let mut cfg = String::from("timeout_secs = 5\n\n[limits]\nposition = 10\n\n");
+    // f1 is long, then shortens when asked; f2 stays long; f3 is within limits.
+    let replies = [
+        ("f1", json!([position(&long(40)), position("Use Postgres")])),
+        ("f2", json!(position(&format!("Use SQLite. {}", long(40))))),
+        ("f3", json!(position("Use files"))),
+    ];
+    for (name, opening) in replies {
+        let fx = env.fixture(
+            name,
+            json!({"opening": opening, "rebuttal": rebuttal("hold", "Hold it"), "judge": judge.clone()}),
+        );
+        cfg.push_str(&fake(name, &fx));
+    }
+    env.config(&cfg);
+    let o = env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f3",
+        "--rounds",
+        "0",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["limits"]["position"], 10);
+    let ev = events(&o);
+    let done = |agent: &str| {
+        ev.iter()
+            .find(|e| {
+                e["type"] == "turn_finished"
+                    && e["phase"] == "opening"
+                    && e["agent"].as_str().unwrap().starts_with(agent)
+            })
+            .cloned()
+            .unwrap()
+    };
+    assert_eq!(done("f1")["repaired"], true);
+    assert_eq!(done("f1")["trimmed"], false);
+    assert_eq!(done("f2")["trimmed"], true);
+    assert_eq!(done("f3")["repaired"], false);
+    assert!(ev.iter().any(|e| e["type"] == "note"
+        && e["message"]
+            .as_str()
+            .unwrap()
+            .contains("cut to fit the limits")));
+    let f2 = v["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["agent"].as_str().unwrap().starts_with("f2"))
+        .unwrap();
+    assert_eq!(f2["final_position"], "Use SQLite.", "cut at the sentence");
+
+    let bad = env.cadre(&[
+        "--json", "debate", "Q?", "--agents", "f1,f2", "--limit", "words=3",
+    ]);
+    assert_eq!(bad.status.code(), Some(2));
+    let said = format!(
+        "{}{}",
+        String::from_utf8_lossy(&bad.stdout),
+        String::from_utf8_lossy(&bad.stderr)
+    );
+    assert!(said.contains("decision, arguments"), "{said}");
+}
+
+#[test]
+fn debate_out_copies_the_report() {
+    let env = Env::new("debate-out");
+    env.config(&three_fakes(
+        &env,
+        judgement("winner", "B", &[("A", 6.0), ("B", 9.0), ("C", 5.0)]),
+    ));
+    let o = env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f1",
+        "--out",
+        "reports",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    let copied = env.dir.join("work/reports/debate.html");
+    assert!(copied.exists());
+    assert!(v["files"][0]
+        .as_str()
+        .unwrap()
+        .ends_with("work/reports/debate.html"));
 }
 
 #[test]
@@ -287,7 +533,7 @@ fn exec_adapter_runs_any_cli_and_kills_on_timeout() {
     let env = Env::new("exec");
     // One reply that satisfies every phase's schema, so a dumb CLI can play.
     let reply = |p: &str| {
-        let all = json!({"position": p, "claims": [], "confidence": 0.5, "strongest_objection": "o", "response": "r", "stance": "hold", "moved_by": "", "outcome": "winner", "winner": "A", "rationale": "A is right", "logic": ["l"], "conceded": [], "dissent": "d", "scores": [{"participant": "A", "evidence": 9, "logic": 9, "objection": 9, "practicality": 9, "reason": "r"}, {"participant": "B", "evidence": 1, "logic": 1, "objection": 1, "practicality": 1, "reason": "r"}]});
+        let all = json!({"position": p, "claims": [], "confidence": 0.5, "strongest_objection": "o", "response": "r", "stance": "hold", "moved_by": "", "outcome": "winner", "winner": "A", "decision": "A is right", "arguments": [{"point": "l", "by": ["A"]}], "counterarguments": [{"point": "d", "by": ["B"], "response": "r", "status": "answered"}], "conceded": [], "scores": [{"participant": "A", "evidence": 9, "logic": 9, "objection": 9, "practicality": 9, "reason": "r"}, {"participant": "B", "evidence": 1, "logic": 1, "objection": 1, "practicality": 1, "reason": "r"}]});
         env.fixture(p, all)
     };
     let (tabs, spaces) = (reply("Tabs"), reply("Spaces"));
@@ -646,4 +892,62 @@ fn question_can_come_from_stdin_and_judge_defaults_to_the_most_used_agent() {
         .as_str()
         .unwrap()
         .contains("3 sessions"));
+}
+
+#[test]
+fn skill_install_writes_once_where_each_agent_looks() {
+    let env = Env::new("skill");
+    let o = env.cadre(&["skill"]);
+    let printed = String::from_utf8_lossy(&o.stdout).to_string();
+    assert!(printed.starts_with("---\nname: cadre\n"), "{printed}");
+
+    let dry = stdout_json(&env.cadre(&[
+        "--json",
+        "skill",
+        "install",
+        "--agents",
+        "claude,codex,agy",
+        "--dry-run",
+    ]));
+    assert!(dry["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|i| i["status"] == "would write"));
+    assert!(!env.dir.join(".claude/skills/cadre/SKILL.md").exists());
+
+    let v =
+        stdout_json(&env.cadre(&["--json", "skill", "install", "--agents", "claude,codex,agy"]));
+    let paths: Vec<&str> = v["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["path"].as_str().unwrap())
+        .collect();
+    // Codex reads the shared folder, so it gets no copy of its own.
+    assert_eq!(paths.len(), 3, "{paths:?}");
+    for p in [
+        ".agents/skills/cadre/SKILL.md",
+        ".claude/skills/cadre/SKILL.md",
+        ".gemini/config/skills/cadre/SKILL.md",
+    ] {
+        let text = std::fs::read_to_string(env.dir.join(p)).unwrap();
+        assert_eq!(text, printed, "{p}");
+    }
+
+    std::fs::write(env.dir.join(".claude/skills/cadre/SKILL.md"), "old").unwrap();
+    let again = stdout_json(&env.cadre(&["--json", "skill", "install", "--agents", "claude,agy"]));
+    let status: Vec<&str> = again["installed"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| i["status"].as_str().unwrap())
+        .collect();
+    assert_eq!(status, ["updated", "unchanged"]);
+
+    let shared = stdout_json(&env.cadre(&["--json", "skill", "install"]));
+    assert_eq!(shared["installed"][0]["agent"], "shared");
+
+    let bad = env.cadre(&["--json", "skill", "install", "--agents", "nope"]);
+    assert_eq!(bad.status.code(), Some(2));
 }

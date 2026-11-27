@@ -1,0 +1,103 @@
+name: Release
+
+# A tag v* builds cadre for macOS and Linux, checks the Linux binary runs, and
+# publishes the binaries with their checksums. install.sh downloads them.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build:
+    name: Build ${{ matrix.target }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - target: x86_64-unknown-linux-gnu
+            os: ubuntu-latest
+            use_cross: false
+          - target: aarch64-unknown-linux-gnu
+            os: ubuntu-latest
+            use_cross: true
+          - target: x86_64-apple-darwin
+            os: macos-14
+            use_cross: false
+          - target: aarch64-apple-darwin
+            os: macos-14
+            use_cross: false
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
+      - name: Install cross
+        if: matrix.use_cross
+        run: cargo install cross --git https://github.com/cross-rs/cross
+      - name: Build
+        run: |
+          if [ "${{ matrix.use_cross }}" = "true" ]; then
+            cross build --release --target ${{ matrix.target }}
+          else
+            cargo build --release --target ${{ matrix.target }}
+          fi
+      - name: Name the binary for its platform
+        run: cp target/${{ matrix.target }}/release/cadre cadre-${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: cadre-${{ matrix.target }}
+          path: cadre-${{ matrix.target }}
+
+  validate:
+    name: Check the Linux binary
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: cadre-x86_64-unknown-linux-gnu
+      - name: Install it with install.sh
+        run: |
+          chmod +x cadre-x86_64-unknown-linux-gnu
+          CADRE_INSTALL_LOCAL_SRC=$PWD/cadre-x86_64-unknown-linux-gnu INSTALL_DIR=$PWD/bin sh install.sh
+      - name: Run it
+        run: |
+          ./bin/cadre --version
+          ./bin/cadre prime
+          ./bin/cadre schema verdict | jq -e '.properties.decision'
+          ./bin/cadre skill | grep -q '^name: cadre'
+
+  release:
+    name: Publish
+    needs: [build, validate]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+      - name: Collect the binaries
+        run: |
+          mkdir -p release
+          for dir in artifacts/cadre-*/; do
+            cp "${dir}"cadre-* release/
+          done
+      - name: Checksums
+        working-directory: release
+        run: |
+          sha256sum cadre-* > checksums-sha256.txt
+          cat checksums-sha256.txt
+      - uses: softprops/action-gh-release@v2
+        with:
+          generate_release_notes: true
+          files: |
+            release/cadre-*
+            release/checksums-sha256.txt

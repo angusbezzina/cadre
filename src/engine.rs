@@ -43,6 +43,9 @@ pub fn labels(n: usize) -> Vec<String> {
         .collect()
 }
 
+// The strict and relaxed validators travel together; a struct for them would
+// only move the count.
+#[allow(clippy::too_many_arguments)]
 pub fn turn<T>(
     ctx: &Ctx,
     tag: &str,
@@ -51,6 +54,7 @@ pub fn turn<T>(
     prompt: &str,
     schema: &Value,
     validate: Validate<T>,
+    relaxed: Option<Validate<T>>,
 ) -> TurnOut<T> {
     let agent_id = p.agent.id();
     if let Some(rec) = ctx.store.load_turn(tag, &p.label) {
@@ -58,7 +62,7 @@ pub fn turn<T>(
             "ok" => rec
                 .value
                 .as_ref()
-                .and_then(|v| validate(v).ok())
+                .and_then(|v| validate(v).ok().or_else(|| relaxed.and_then(|f| f(v).ok())))
                 .map(TurnResult::Ok),
             "degraded" => rec.raw.clone().map(TurnResult::Degraded),
             _ => None,
@@ -67,7 +71,7 @@ pub fn turn<T>(
             ctx.store.emit(json!({
                 "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
                 "duration_ms": rec.duration_ms, "cached": true,
-                "degraded": rec.status == "degraded", "model": rec.model,
+                "degraded": rec.status == "degraded", "trimmed": rec.trimmed, "model": rec.model,
             }));
             return TurnOut {
                 result,
@@ -106,13 +110,15 @@ pub fn turn<T>(
         error: None,
         duration_ms: 0,
         repaired: false,
+        trimmed: false,
     };
-    let out = match ask_structured(&p.agent, &req, validate) {
+    let out = match ask_structured(&p.agent, &req, validate, relaxed) {
         Structured::Ok {
             value,
             json,
             reply,
             repaired,
+            trimmed,
         } => {
             rec.status = "ok".into();
             rec.value = Some(json);
@@ -120,6 +126,7 @@ pub fn turn<T>(
             rec.model = reply.model;
             rec.duration_ms = reply.duration_ms;
             rec.repaired = repaired;
+            rec.trimmed = trimmed;
             TurnResult::Ok(value)
         }
         Structured::Degraded { raw, error, reply } => {
@@ -145,7 +152,7 @@ pub fn turn<T>(
         _ => ctx.store.emit(json!({
             "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
             "duration_ms": rec.duration_ms, "degraded": rec.status == "degraded",
-            "repaired": rec.repaired, "model": rec.model,
+            "repaired": rec.repaired, "trimmed": rec.trimmed, "model": rec.model,
         })),
     }
     TurnOut {
@@ -154,6 +161,7 @@ pub fn turn<T>(
     }
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn fan_out<T: Send>(
     ctx: &Ctx,
     tag: &str,
@@ -162,6 +170,7 @@ pub fn fan_out<T: Send>(
     schema: &Value,
     prompt_for: &(dyn Fn(&Participant) -> String + Sync),
     validate: Validate<T>,
+    relaxed: Option<Validate<T>>,
 ) -> Result<Vec<TurnOut<T>>> {
     let ids: Vec<String> = parts.iter().map(|p| p.agent.id()).collect();
     ctx.store
@@ -172,7 +181,7 @@ pub fn fan_out<T: Send>(
             .map(|p| {
                 s.spawn(move || {
                     let prompt = prompt_for(p);
-                    turn(ctx, tag, p, system, &prompt, schema, validate)
+                    turn(ctx, tag, p, system, &prompt, schema, validate, relaxed)
                 })
             })
             .collect();

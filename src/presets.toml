@@ -52,7 +52,7 @@ format = "file"
 kind = "exec"
 description = "Google Antigravity CLI on the signed-in Google AI plan"
 command = "agy"
-args = ["-p", "{prompt}", "--output-format", "json", "--disable-slash-commands", "--mode", "plan"]
+args = ["-p", "{prompt}", "--output-format", "json", "--disable-slash-commands"]
 schema_args = ["--json-schema", "{schema}"]
 model_args = ["--model", "{model}"]
 # Headless agy auto-denies any shell command and then returns an empty

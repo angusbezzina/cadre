@@ -4,12 +4,13 @@
 use crate::config::Config;
 use crate::engine::{context_block, fan_out, labels, quoted, turn, Ctx, Participant, TurnResult};
 use crate::exit::{exit, FAILED, QUORUM, TIE, TIMEOUT};
+use crate::limits::{count_note, words_note, Fit, Length, Limits};
 use crate::schema::{arr, en, num, obj, s};
 use crate::store::{DebateInputs, Store, SCHEMA_VERSION};
 use crate::structured::typed;
 use crate::util::{hash_str, truncate, Rng};
 use anyhow::Result;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 use std::time::Duration;
@@ -25,6 +26,9 @@ pub struct Position {
     pub claims: Vec<String>,
     #[serde(default)]
     pub confidence: f64,
+    /// What cadre cut to fit the limits.
+    #[serde(skip)]
+    pub trimmed: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -47,6 +51,8 @@ pub struct Rebuttal {
     pub claims: Vec<String>,
     #[serde(default)]
     pub confidence: f64,
+    #[serde(skip)]
+    pub trimmed: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -74,19 +80,78 @@ impl Score {
     }
 }
 
+/// Participant letters, given as a list or as one string ("A, B").
+fn letters<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum OneOrMany {
+        One(String),
+        Many(Vec<String>),
+    }
+    let raw = match Option::<OneOrMany>::deserialize(d)? {
+        None => vec![],
+        Some(OneOrMany::One(s)) => vec![s],
+        Some(OneOrMany::Many(v)) => v,
+    };
+    let mut out: Vec<String> = Vec::new();
+    for part in raw.iter().flat_map(|s| s.split([',', '&', '/'])) {
+        let l = part
+            .trim()
+            .trim_start_matches("and ")
+            .trim_start_matches("Participant ")
+            .trim_start_matches("participant ")
+            .trim()
+            .to_string();
+        if !l.is_empty() && !out.contains(&l) {
+            out.push(l);
+        }
+    }
+    Ok(out)
+}
+
+/// A point that decides the question, and who made it.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Argument {
+    pub point: String,
+    #[serde(default, deserialize_with = "letters")]
+    pub by: Vec<String>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    /// The debate answered it.
+    Answered,
+    /// Still unresolved: what the decision is betting on.
+    Open,
+}
+
+/// The strongest point against the decision, and how it was answered.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Counter {
+    pub point: String,
+    #[serde(default, deserialize_with = "letters")]
+    pub by: Vec<String>,
+    #[serde(default)]
+    pub response: String,
+    pub status: Status,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Judgement {
     pub outcome: Outcome,
     #[serde(default)]
     pub winner: String,
-    pub rationale: String,
+    pub decision: String,
     #[serde(default)]
-    pub logic: Vec<String>,
+    pub arguments: Vec<Argument>,
+    #[serde(default)]
+    pub counterarguments: Vec<Counter>,
     #[serde(default)]
     pub conceded: Vec<String>,
-    #[serde(default)]
-    pub dissent: String,
     pub scores: Vec<Score>,
+    #[serde(skip)]
+    pub trimmed: Vec<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -130,6 +195,20 @@ pub struct ParticipantOut {
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct ArgumentOut {
+    pub point: String,
+    pub by: Vec<AgentRef>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct CounterOut {
+    pub point: String,
+    pub by: Vec<AgentRef>,
+    pub response: String,
+    pub status: Status,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Verdict {
     #[serde(rename = "schemaVersion")]
     pub schema_version: u32,
@@ -138,14 +217,25 @@ pub struct Verdict {
     pub question: String,
     pub outcome: Outcome,
     pub winner: Option<AgentRef>,
-    pub rationale: String,
-    pub logic: Vec<String>,
+    /// The answer to the question; the clause that decides it is in **bold**.
+    /// On a tie: the options, and what would settle between them.
+    pub decision: String,
+    /// The points that decide it, strongest first.
+    pub arguments: Vec<ArgumentOut>,
+    /// The strongest points against it, each answered or still open.
+    pub counterarguments: Vec<CounterOut>,
     pub conceded: Vec<String>,
-    pub dissent: String,
     pub scores: Vec<ScoreOut>,
     pub judge: JudgeOut,
     pub participants: Vec<ParticipantOut>,
     pub rounds_run: u32,
+    /// How much of this result the terminal and the report show.
+    pub length: Length,
+    /// The limits the agents answered under.
+    pub limits: Limits,
+    /// The HTML report (debate.html), in the run's out/ or the --out folder.
+    #[serde(default)]
+    pub files: Vec<String>,
     pub run_dir: String,
 }
 
@@ -173,10 +263,21 @@ fn judgement_schema() -> Value {
     obj(vec![
         ("outcome", en(&["winner", "consensus", "tie"])),
         ("winner", s()),
-        ("rationale", s()),
-        ("logic", arr(s())),
+        ("decision", s()),
+        (
+            "arguments",
+            arr(obj(vec![("point", s()), ("by", arr(s()))])),
+        ),
+        (
+            "counterarguments",
+            arr(obj(vec![
+                ("point", s()),
+                ("by", arr(s())),
+                ("response", s()),
+                ("status", en(&["answered", "open"])),
+            ])),
+        ),
         ("conceded", arr(s())),
-        ("dissent", s()),
         (
             "scores",
             arr(obj(vec![
@@ -189,6 +290,79 @@ fn judgement_schema() -> Value {
             ])),
         ),
     ])
+}
+
+fn fit_position(p: &mut Position, lim: &Limits, relaxed: bool) -> Result<(), String> {
+    let mut f = Fit::new(relaxed);
+    f.require(!p.position.trim().is_empty(), "position is empty");
+    f.text("position", &mut p.position, lim.position);
+    f.cap("claims", &mut p.claims, lim.claims);
+    for (i, c) in p.claims.iter_mut().enumerate() {
+        f.text(&format!("claims[{i}]"), c, lim.claim);
+    }
+    p.trimmed = f.done()?;
+    Ok(())
+}
+
+fn fit_rebuttal(r: &mut Rebuttal, lim: &Limits, relaxed: bool) -> Result<(), String> {
+    let mut f = Fit::new(relaxed);
+    f.require(!r.position.trim().is_empty(), "position is empty");
+    f.text("strongest_objection", &mut r.strongest_objection, lim.claim);
+    f.text("response", &mut r.response, lim.response);
+    f.text("position", &mut r.position, lim.position);
+    f.cap("claims", &mut r.claims, lim.claims);
+    for (i, c) in r.claims.iter_mut().enumerate() {
+        f.text(&format!("claims[{i}]"), c, lim.claim);
+    }
+    r.trimmed = f.done()?;
+    Ok(())
+}
+
+fn fit_judgement(j: &mut Judgement, lim: &Limits, relaxed: bool) -> Result<(), String> {
+    let mut f = Fit::new(relaxed);
+    f.require(!j.decision.trim().is_empty(), "decision is empty");
+    f.text("decision", &mut j.decision, lim.decision);
+    j.arguments.retain(|a| !a.point.trim().is_empty());
+    f.require(
+        !j.arguments.is_empty(),
+        "arguments is empty: give the points that decide the question",
+    );
+    f.cap("arguments", &mut j.arguments, lim.arguments);
+    for (i, a) in j.arguments.iter_mut().enumerate() {
+        f.text(&format!("arguments[{i}]"), &mut a.point, lim.argument);
+    }
+    j.counterarguments.retain(|c| !c.point.trim().is_empty());
+    f.require(
+        !j.counterarguments.is_empty(),
+        "counterarguments is empty: give the strongest point against the decision, even when everyone agreed",
+    );
+    f.cap(
+        "counterarguments",
+        &mut j.counterarguments,
+        lim.counterarguments,
+    );
+    for (i, c) in j.counterarguments.iter_mut().enumerate() {
+        f.text(
+            &format!("counterarguments[{i}]"),
+            &mut c.point,
+            lim.counterargument,
+        );
+        f.text(
+            &format!("counterarguments[{i}].response"),
+            &mut c.response,
+            lim.counterargument,
+        );
+    }
+    f.cap("conceded", &mut j.conceded, 3);
+    for (i, c) in j.conceded.iter_mut().enumerate() {
+        f.text(&format!("conceded[{i}]"), c, lim.claim);
+    }
+    for sc in &mut j.scores {
+        let name = format!("the reason for {}", sc.participant);
+        f.text(&name, &mut sc.reason, lim.reason);
+    }
+    j.trimmed = f.done()?;
+    Ok(())
 }
 
 struct Side {
@@ -287,6 +461,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
                 position: String::new(),
                 claims: vec![],
                 confidence: 0.0,
+                trimmed: vec![],
             },
             history: vec![],
             degraded: false,
@@ -301,10 +476,22 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
     }));
 
     let qb = question_block(inp);
+    let lim = &inp.limits;
     let parts: Vec<Participant> = sides.iter().map(|s| s.p.clone()).collect();
     let opening_prompt = format!(
-        "{qb}\n\nAnswer on your own; you have not seen anyone else's answer. Give:\n- position: your answer in one or two sentences.\n- claims: your strongest supporting claims, at most five, one sentence each, each with its evidence or reasoning.\n- confidence: from 0 to 1."
+        "{qb}\n\nAnswer on your own; you have not seen anyone else's answer. Give:\n- position: your answer{}.\n- claims: your strongest supporting claims, {}, each{} with its evidence or reasoning.\n- confidence: from 0 to 1.\nThe word limits are firm: a longer answer is sent back.",
+        words_note(lim.position),
+        count_note(lim.claims, "as many as you need"),
+        words_note(lim.claim),
     );
+    let position_ok = |relaxed: bool| {
+        move |v: &Value| -> Result<Position, String> {
+            let mut p: Position = typed(v)?;
+            fit_position(&mut p, lim, relaxed)?;
+            Ok(p)
+        }
+    };
+    let (strict, relaxed) = (position_ok(false), position_ok(true));
     let outs = fan_out(
         &ctx,
         "opening",
@@ -312,12 +499,14 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         SYSTEM,
         &position_schema(),
         &|_| opening_prompt.clone(),
-        &typed::<Position>,
+        &strict,
+        Some(&relaxed),
     )?;
     for (side, out) in sides.iter_mut().zip(outs) {
         side.model = out.model.or(side.model.take());
         match out.result {
             TurnResult::Ok(p) => {
+                note_trimmed(store, &side.p, "opening", &p.trimmed);
                 side.opening = Some(p.clone());
                 side.current = p;
             }
@@ -326,6 +515,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
                     position: truncate(raw.trim(), 1500),
                     claims: vec![],
                     confidence: 0.0,
+                    trimmed: vec![],
                 };
                 side.opening = Some(p.clone());
                 side.current = p;
@@ -360,10 +550,23 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
                 .collect::<Vec<_>>()
                 .join("\n\n");
             format!(
-                "{qb}\n\nYou are participant {label}. Your current position:\n{own}\n\nThe other participants' current positions:\n{peers}\n\nRound {round}. Find the single strongest point against your position and answer it. Then choose a stance:\n- hold: your position stands.\n- revise: you change part of your position.\n- concede: another participant's position is better than yours, and you adopt it.\nChange your mind only for a better argument, never to agree. If you revise or concede, set moved_by to the participant's letter and the claim that moved you, for example \"B: <claim>\"; otherwise leave it empty. Return strongest_objection, response, stance, moved_by, and your position and claims as they now stand, with confidence from 0 to 1.",
-                label = p.label
+                "{qb}\n\nYou are participant {label}. Your current position:\n{own}\n\nThe other participants' current positions:\n{peers}\n\nRound {round}. Find the single strongest point against your position and answer it. Then choose a stance:\n- hold: your position stands.\n- revise: you change part of your position.\n- concede: another participant's position is better than yours, and you adopt it.\nChange your mind only for a better argument, never to agree. If you revise or concede, set moved_by to the participant's letter and the claim that moved you, for example \"B: <claim>\"; otherwise leave it empty. Return strongest_objection{ow}, response{rw}, stance, moved_by, and your position{pw} and claims ({cn}, each{cw}) as they now stand, with confidence from 0 to 1. The word limits are firm: a longer answer is sent back.",
+                label = p.label,
+                ow = words_note(lim.claim),
+                rw = words_note(lim.response),
+                pw = words_note(lim.position),
+                cn = count_note(lim.claims, "as many as you need"),
+                cw = words_note(lim.claim),
             )
         };
+        let rebuttal_ok = |relaxed: bool| {
+            move |v: &Value| -> Result<Rebuttal, String> {
+                let mut r: Rebuttal = typed(v)?;
+                fit_rebuttal(&mut r, lim, relaxed)?;
+                Ok(r)
+            }
+        };
+        let (strict, relaxed) = (rebuttal_ok(false), rebuttal_ok(true));
         let outs = fan_out(
             &ctx,
             &tag,
@@ -371,7 +574,8 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             SYSTEM,
             &rebuttal_schema(),
             &prompt_for,
-            &typed::<Rebuttal>,
+            &strict,
+            Some(&relaxed),
         )?;
         for (&i, out) in alive.iter().zip(outs) {
             let side = &mut sides[i];
@@ -380,10 +584,12 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             }
             match out.result {
                 TurnResult::Ok(r) => {
+                    note_trimmed(store, &side.p, &tag, &r.trimmed);
                     side.current = Position {
                         position: r.position.clone(),
                         claims: r.claims.clone(),
                         confidence: r.confidence,
+                        trimmed: vec![],
                     };
                     side.history.push((round, r));
                 }
@@ -399,6 +605,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
                             position: side.current.position.clone(),
                             claims: side.current.claims.clone(),
                             confidence: side.current.confidence,
+                            trimmed: vec![],
                         },
                     ));
                 }
@@ -442,13 +649,20 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             None => String::new(),
         };
         format!(
-            "{qb}\n\nThe debate, one block per participant:\n{transcript}{self_rule}\n\nScore every participant from 0 to 10 on each of:\n- evidence: claims are backed by evidence or sound reasoning.\n- logic: the argument is valid and consistent.\n- objection: the strongest opposing point was answered, not dodged.\n- practicality: the position works in the real situation the question describes.\nGive a one-sentence reason per participant.\n\nThen decide the outcome:\n- winner: one participant's final position is the best answer. Set winner to its letter.\n- consensus: the final positions are substantially the same answer. Set winner to the letter whose statement of it is best.\n- tie: two or more different positions are equally strong. Leave winner empty.\n\nFinally give: rationale (why the winning position is right, two to four sentences), logic (the decisive points in order, one sentence each), conceded (points the other participants conceded or failed to answer), and dissent (the strongest argument against the winning position, one or two sentences)."
+            "{qb}\n\nThe debate, one block per participant:\n{transcript}{self_rule}\n\nScore every participant from 0 to 10 on each of:\n- evidence: claims are backed by evidence or sound reasoning.\n- logic: the argument is valid and consistent.\n- objection: the strongest opposing point was answered, not dodged.\n- practicality: the position works in the real situation the question describes.\nGive a reason per participant{reason_w}.\n\nThen decide the outcome:\n- winner: one participant's final position is the best answer. Set winner to its letter.\n- consensus: the final positions are substantially the same answer. Set winner to the letter whose statement of it is best.\n- tie: two or more different positions are equally strong. Leave winner empty.\n\nFinally write the brief a reader will act on. Write it about the question, not about the debate, and name no participant by letter in its text; the by fields say who.\n- decision{dec_w}: the answer to the question, stated as the answer or as what to do. Put the clause that decides it in **bold**. On a tie, state the options and what would settle between them.\n- arguments: the points that decide it, strongest first, {arg_n}, each{arg_w}. Set by to the letters of the participants who made the point.\n- counterarguments: the strongest points against the decision, strongest first, {ctr_n}, each{ctr_w}. Give at least one even when everyone agreed. Set by to the letters of those who raised it, response{ctr_w} to how the debate answered it or what is still unknown, and status to answered or open.\n- conceded: points the other participants conceded or failed to answer, at most three.\nThe word limits are firm: a longer answer is sent back.",
+            reason_w = words_note(lim.reason),
+            dec_w = words_note(lim.decision),
+            arg_n = count_note(lim.arguments, "as many as decide it"),
+            arg_w = words_note(lim.argument),
+            ctr_n = count_note(lim.counterarguments, "as many as matter"),
+            ctr_w = words_note(lim.counterargument),
         )
     };
-    let validate_for = |me: Option<String>| {
+    let validate_for = |me: Option<String>, relaxed: bool| {
         let valid = valid.clone();
         move |v: &Value| -> Result<Judgement, String> {
             let mut j: Judgement = typed(v)?;
+            fit_judgement(&mut j, lim, relaxed)?;
             j.winner = j
                 .winner
                 .trim()
@@ -486,7 +700,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         let parts: Vec<Participant> = alive.iter().map(|s| s.p.clone()).collect();
         // Each judge's prompt names its own letter; a score it gives itself is
         // dropped when aggregating, so one validator serves the whole panel.
-        let validate_any = validate_for(None);
+        let (strict, relaxed) = (validate_for(None, false), validate_for(None, true));
         let outs = fan_out(
             &ctx,
             "panel",
@@ -494,12 +708,14 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             JUDGE_SYSTEM,
             &judgement_schema(),
             &|p| judge_prompt(Some(&p.label)),
-            &validate_any,
+            &strict,
+            Some(&relaxed),
         )?;
         let mut by_label: BTreeMap<String, Vec<Score>> = BTreeMap::new();
         let mut judgements: Vec<(String, Judgement)> = Vec::new();
         for (p, out) in parts.iter().zip(outs) {
             if let TurnResult::Ok(j) = out.result {
+                note_trimmed(store, p, "panel", &j.trimmed);
                 for sc in &j.scores {
                     if sc.participant != p.label {
                         by_label
@@ -606,7 +822,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             };
             ctx.store
                 .emit(json!({"type": "phase_started", "phase": "judge", "agents": [agent.id()]}));
-            let v = validate_for(None);
+            let (strict, relaxed) = (validate_for(None, false), validate_for(None, true));
             let out = turn(
                 &ctx,
                 "judge",
@@ -614,13 +830,15 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
                 JUDGE_SYSTEM,
                 &judge_prompt(None),
                 &judgement_schema(),
-                &v,
+                &strict,
+                Some(&relaxed),
             );
             ctx.store
                 .emit(json!({"type": "phase_finished", "phase": "judge"}));
             crate::engine::check_cancel(&ctx)?;
             match out.result {
                 TurnResult::Ok(j) => {
+                    note_trimmed(store, &jp, "judge", &j.trimmed);
                     found = Some((agent, out.model, j, i));
                     break;
                 }
@@ -700,6 +918,17 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             failed: s.failed.clone(),
         })
         .collect();
+    let refs = |letters: &[String]| -> Vec<AgentRef> {
+        letters
+            .iter()
+            .filter_map(|l| side_of(l))
+            .map(|s| AgentRef {
+                agent: s.p.agent.id(),
+                model: model_of(s),
+                label: s.p.label.clone(),
+            })
+            .collect()
+    };
     let verdict = Verdict {
         schema_version: SCHEMA_VERSION,
         run: store.id.clone(),
@@ -707,14 +936,33 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         question: inp.question.clone(),
         outcome: judgement.outcome,
         winner,
-        rationale: judgement.rationale,
-        logic: judgement.logic,
+        decision: judgement.decision.trim().to_string(),
+        arguments: judgement
+            .arguments
+            .iter()
+            .map(|a| ArgumentOut {
+                point: a.point.trim().to_string(),
+                by: refs(&a.by),
+            })
+            .collect(),
+        counterarguments: judgement
+            .counterarguments
+            .iter()
+            .map(|c| CounterOut {
+                point: c.point.trim().to_string(),
+                by: refs(&c.by),
+                response: c.response.trim().to_string(),
+                status: c.status,
+            })
+            .collect(),
         conceded: judgement.conceded,
-        dissent: judgement.dissent,
         scores: scores_out,
         judge: judge_out,
         participants,
         rounds_run,
+        length: inp.length,
+        limits: inp.limits.clone(),
+        files: vec![],
         run_dir: store.dir.display().to_string(),
     };
     store.emit(
@@ -726,6 +974,17 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         0
     };
     Ok((verdict, code))
+}
+
+fn note_trimmed(store: &Store, p: &Participant, phase: &str, what: &[String]) {
+    if !what.is_empty() {
+        store.note(format!(
+            "{} [{}] {phase}: cut to fit the limits: {}",
+            p.agent.id(),
+            p.label,
+            what.join("; ")
+        ));
+    }
 }
 
 fn round2(x: f64) -> f64 {
@@ -755,76 +1014,242 @@ fn quorum(sides: &[Side], phase: &str) -> Result<()> {
     ))
 }
 
-pub fn print_human(v: &Verdict) {
-    let who = |a: &AgentRef| match &a.model {
+/// "agy (gemini-4-neon-high)", or just the agent when the id holds the model.
+pub fn who(a: &AgentRef) -> String {
+    match &a.model {
         Some(m) if !a.agent.ends_with(m.as_str()) => format!("{} ({m})", a.agent),
         _ => a.agent.clone(),
-    };
+    }
+}
+
+/// The agent's name without its model, for lists of who made a point.
+fn short(a: &AgentRef) -> &str {
+    a.agent.split(':').next().unwrap_or(&a.agent)
+}
+
+pub fn names(refs: &[AgentRef]) -> String {
+    let mut out: Vec<&str> = Vec::new();
+    for r in refs {
+        if !out.contains(&short(r)) {
+            out.push(short(r));
+        }
+    }
+    out.join(", ")
+}
+
+/// One line under the decision: how the debate came out.
+pub fn outcome_line(v: &Verdict) -> String {
+    let alive = v.participants.iter().filter(|p| p.failed.is_none()).count();
     match (&v.outcome, &v.winner) {
-        (Outcome::Tie, _) | (_, None) => println!("Outcome: tie, no winner"),
-        (Outcome::Consensus, Some(w)) => println!(
-            "Outcome: consensus; best statement by {} [{}]",
-            who(w),
-            w.label
-        ),
-        (Outcome::Winner, Some(w)) => println!("Winner: {} [{}]", who(w), w.label),
-    }
-    println!("\nRationale\n{}", v.rationale.trim());
-    if !v.logic.is_empty() {
-        println!("\nLogic");
-        for (i, l) in v.logic.iter().enumerate() {
-            println!("{}. {}", i + 1, l.trim());
+        (Outcome::Consensus, Some(w)) => {
+            format!("Consensus of {alive}; best stated by {}", who(w))
         }
+        (Outcome::Winner, Some(w)) => format!("Won by {} [{}]", who(w), w.label),
+        _ => "Tie: no single answer won".to_string(),
     }
-    if !v.conceded.is_empty() {
-        println!("\nConceded");
-        for c in &v.conceded {
-            println!("- {}", c.trim());
-        }
-    }
-    if !v.dissent.trim().is_empty() {
-        println!("\nStrongest dissent\n{}", v.dissent.trim());
-    }
-    println!("\nScores (out of 40)");
-    for s in &v.scores {
-        println!(
-            "  [{}] {:<34} {:>5.1}  evidence {} · logic {} · objection {} · practicality {}",
-            s.label,
-            truncate(
-                &format!(
-                    "{}{}",
-                    s.agent,
-                    s.model
-                        .as_ref()
-                        .filter(|m| !s.agent.ends_with(m.as_str()))
-                        .map(|m| format!(" ({m})"))
-                        .unwrap_or_default()
-                ),
-                34
-            ),
-            s.total,
-            s.evidence,
-            s.logic,
-            s.objection,
-            s.practicality
-        );
-    }
-    let mut j = format!(
-        "Judge: {}",
-        if v.judge.mode == "panel" {
-            "panel (nobody scored itself)".to_string()
+}
+
+pub fn judged_line(v: &Verdict) -> String {
+    if v.judge.mode == "panel" {
+        let why = if v.judge.source.is_empty() {
+            String::new()
         } else {
-            v.judge.agent.clone()
-        }
-    );
-    if !v.judge.source.is_empty() {
-        j.push_str(&format!(" — {}", v.judge.source));
+            format!(" ({})", v.judge.source)
+        };
+        return format!("Judged by a panel of every participant{why}; nobody scored itself");
     }
-    println!("\n{j}");
+    let mut j = {
+        let mut j = format!("Judged by {}", v.judge.agent);
+        if let Some(m) = v
+            .judge
+            .model
+            .as_deref()
+            .filter(|m| !v.judge.agent.ends_with(m))
+        {
+            j.push_str(&format!(" ({m})"));
+        }
+        j
+    };
+    if !v.judge.source.is_empty() {
+        j.push_str(&format!(": {}", v.judge.source));
+    }
+    j
+}
+
+/// What `length` shows of the arguments and counterarguments.
+pub fn shown(v: &Verdict, length: Length) -> (&[ArgumentOut], &[CounterOut]) {
+    match length {
+        Length::Short => (
+            &v.arguments[..v.arguments.len().min(3)],
+            &v.counterarguments[..v.counterarguments.len().min(1)],
+        ),
+        _ => (&v.arguments, &v.counterarguments),
+    }
+}
+
+fn plain(s: &str) -> String {
+    s.replace("**", "").trim().to_string()
+}
+
+/// Wraps `s` to `width` columns, every line starting with `indent`.
+fn wrap(s: &str, indent: &str, width: usize) -> String {
+    let mut out = String::new();
+    let mut line = String::new();
+    for w in s.split_whitespace() {
+        if !line.is_empty() && indent.len() + line.len() + 1 + w.chars().count() > width {
+            out.push_str(indent);
+            out.push_str(&line);
+            out.push('\n');
+            line.clear();
+        }
+        if !line.is_empty() {
+            line.push(' ');
+        }
+        line.push_str(w);
+    }
+    if !line.is_empty() {
+        out.push_str(indent);
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out
+}
+
+/// The result as the terminal shows it at `length`.
+pub fn human_text(v: &Verdict, length: Length) -> String {
+    const W: usize = 78;
+    let mut s = String::from("Decision\n");
+    s.push_str(&wrap(&plain(&v.decision), "  ", W));
+    s.push_str(&format!("  {}\n", outcome_line(v)));
+    let (args, counters) = shown(v, length);
+    if !args.is_empty() {
+        s.push_str("\nWhy\n");
+        for (i, a) in args.iter().enumerate() {
+            let by = names(&a.by);
+            let by = if by.is_empty() {
+                String::new()
+            } else {
+                format!(" ({by})")
+            };
+            let body = wrap(&format!("{}{by}", plain(&a.point)), "     ", W);
+            s.push_str(&format!("  {}. {}", i + 1, body.trim_start()));
+        }
+    }
+    if !counters.is_empty() {
+        s.push_str(if counters.len() == 1 {
+            "\nCounterargument\n"
+        } else {
+            "\nCounterarguments\n"
+        });
+        for c in counters {
+            let by = names(&c.by);
+            let by = if by.is_empty() {
+                String::new()
+            } else {
+                format!(" (raised by {by})")
+            };
+            let body = wrap(&format!("{}{by}", plain(&c.point)), "    ", W);
+            s.push_str(&format!("  - {}", body.trim_start()));
+            if !c.response.is_empty() {
+                let tag = match c.status {
+                    Status::Answered => "Answered",
+                    Status::Open => "Still open",
+                };
+                s.push_str(&wrap(&format!("{tag}: {}", plain(&c.response)), "    ", W));
+            }
+        }
+    }
+    if length != Length::Short {
+        s.push_str("\nScores (out of 40)\n");
+        for sc in &v.scores {
+            let name = AgentRef {
+                agent: sc.agent.clone(),
+                model: sc.model.clone(),
+                label: sc.label.clone(),
+            };
+            s.push_str(&format!(
+                "  [{}] {:<36} {:>5.1}  evidence {} · logic {} · objection {} · practicality {}\n",
+                sc.label,
+                truncate(&who(&name), 36),
+                sc.total,
+                sc.evidence,
+                sc.logic,
+                sc.objection,
+                sc.practicality
+            ));
+        }
+    }
+    if length == Length::Full {
+        if !v.conceded.is_empty() {
+            s.push_str("\nConceded\n");
+            for c in &v.conceded {
+                s.push_str(&format!("  - {}", wrap(&plain(c), "    ", W).trim_start()));
+            }
+        }
+        let reasons: Vec<_> = v.scores.iter().filter(|sc| !sc.reason.is_empty()).collect();
+        if !reasons.is_empty() {
+            s.push_str("\nWhy the scores\n");
+            for sc in reasons {
+                for r in sc.reason.split(" / ").filter(|r| !r.trim().is_empty()) {
+                    s.push_str(&format!(
+                        "  [{}] {}",
+                        sc.label,
+                        wrap(&plain(r), "      ", W).trim_start()
+                    ));
+                }
+            }
+        }
+        s.push_str("\nFinal positions\n");
+        for p in &v.participants {
+            if p.failed.is_some() {
+                continue;
+            }
+            let stance = p
+                .final_stance
+                .map(|st| format!(", {st:?}").to_lowercase())
+                .unwrap_or_default();
+            s.push_str(&format!(
+                "  [{}] {}{stance}\n",
+                p.label,
+                short(&AgentRef {
+                    agent: p.agent.clone(),
+                    model: None,
+                    label: String::new(),
+                })
+            ));
+            s.push_str(&wrap(&plain(&p.final_position), "      ", W));
+        }
+    }
+    s.push('\n');
+    s.push_str(&format!("{}\n", judged_line(v)));
     for p in &v.participants {
         if let Some(f) = &p.failed {
-            println!("Dropped: {} [{}] {}", p.agent, p.label, truncate(f, 200));
+            s.push_str(&format!(
+                "Dropped: {} [{}] {}\n",
+                p.agent,
+                p.label,
+                truncate(f, 200)
+            ));
         }
     }
-    println!("Run: {}", v.run_dir);
+    for f in &v.files {
+        s.push_str(&format!("Report: {f}\n"));
+    }
+    if length != Length::Full {
+        s.push_str(&format!(
+            "More: cadre show {} --length {}\n",
+            v.run,
+            if length == Length::Short {
+                "page"
+            } else {
+                "full"
+            }
+        ));
+    }
+    s.push_str(&format!("Run: {}\n", v.run_dir));
+    s
+}
+
+pub fn print_human(v: &Verdict, length: Length) {
+    print!("{}", human_text(v, length));
 }
