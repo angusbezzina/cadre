@@ -129,4 +129,4 @@ Pushing a `v*` tag builds the macOS and Linux binaries and publishes them with c
 
 ## Licence
 
-MIT or Apache 2.0, at your choice ([LICENSE-MIT](LICENSE-MIT), [LICENSE-APACHE](LICENSE-APACHE)).
+MIT. See [LICENSE](LICENSE).

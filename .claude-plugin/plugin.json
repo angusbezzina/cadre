@@ -8,7 +8,7 @@
   },
   "homepage": "https://github.com/angusbezzina/cadre",
   "repository": "https://github.com/angusbezzina/cadre",
-  "license": "MIT OR Apache-2.0",
+  "license": "MIT",
   "keywords": [
     "debate",
     "agents",
