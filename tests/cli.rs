@@ -84,7 +84,9 @@ fn rebuttal(stance: &str, p: &str) -> Value {
 fn judgement(outcome: &str, winner: &str, scores: &[(&str, f64)]) -> Value {
     json!({
         "outcome": outcome, "winner": winner,
+        "question_summary": "Which store should we use?",
         "decision": "Use **SQLite** until writes outgrow one machine.",
+        "detail": "Start with one file and move when concurrent writes block.",
         "arguments": [{"point": "One file is enough at this size.", "by": ["B"]}, {"point": "Migration later is cheap.", "by": "B, C"}],
         "counterarguments": [{"point": "Concurrent writers will block.", "by": ["A"], "response": "Writes are rare here.", "status": "answered"}, {"point": "Backups need care.", "by": ["C"], "response": "Untested.", "status": "open"}],
         "conceded": ["A conceded latency"],
@@ -146,21 +148,27 @@ fn debate_names_the_winner_and_its_model() {
     assert_eq!(v["arguments"][1]["by"][1]["agent"], "f3:f3-model");
     assert_eq!(v["counterarguments"][1]["status"], "open");
     assert_eq!(v["length"], "page");
-    assert_eq!(v["limits"]["decision"], 40);
+    assert_eq!(v["limits"]["decision"], 25);
+    assert_eq!(
+        v["detail"],
+        "Start with one file and move when concurrent writes block."
+    );
+    assert_eq!(v["question_summary"], "Which store should we use?");
     assert!(v.get("rationale").is_none());
     let ev = events(&o);
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 2));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 3));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
     let html = std::fs::read_to_string(report).unwrap();
     for part in [
-        "Which store?",
+        "<p class=\"asked\">Which store?</p>",
         "Use <strong>SQLite</strong> until",
-        "Counterarguments",
+        "<p class=\"detail\">Start with one file",
+        "Counter&shy;arguments",
         "Still open",
         "Scores",
         "--length full",
@@ -175,6 +183,20 @@ fn debate_names_the_winner_and_its_model() {
         !html.contains("id=\"opening\""),
         "the page report holds the transcript"
     );
+
+    // A long question shows the judge's one-line summary, the question as
+    // asked behind a disclosure, and the summary as the title.
+    let asked = format!("Which store? {}", long(30));
+    let o = env.cadre(&[
+        "--json", "debate", &asked, "--agents", "f1,f2,f3", "--judge", "f1",
+    ]);
+    let v = stdout_json(&o);
+    let html = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
+    assert!(html.contains(
+        "<p class=\"asked\">Which store should we use?</p><details class=\"full-question\">"
+    ));
+    assert!(html.contains("<title>Debate: Which store should we use?</title>"));
+    assert!(html.contains(&format!("<p class=\"question\">{asked}</p>")));
 
     let run = v["run"].as_str().unwrap();
     let o = env.cadre(&["--json", "show", run, "--length", "full", "--out", "again"]);
@@ -354,7 +376,49 @@ fn an_answer_over_its_limits_is_sent_back_once_then_cut() {
         String::from_utf8_lossy(&bad.stdout),
         String::from_utf8_lossy(&bad.stderr)
     );
-    assert!(said.contains("decision, arguments"), "{said}");
+    assert!(said.contains("decision, detail, arguments"), "{said}");
+}
+
+#[test]
+fn rerun_repeats_a_debate_with_the_settings_given() {
+    let env = Env::new("rerun");
+    env.config(&three_fakes(
+        &env,
+        judgement("winner", "B", &[("A", 6.0), ("B", 9.0)]),
+    ));
+    let first = stdout_json(&env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f1",
+    ]));
+    let o = env.cadre(&[
+        "--json", "rerun", "last", "--agents", "f1,f2", "--rounds", "0", "--length", "short",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_ne!(v["run"], first["run"]);
+    assert_eq!(v["question"], "Which store?");
+    assert_eq!(v["participants"].as_array().unwrap().len(), 2);
+    assert_eq!(v["rounds_run"], 0);
+    assert_eq!(v["length"], "short");
+    assert_eq!(
+        v["judge"]["agent"], first["judge"]["agent"],
+        "the judge carries over"
+    );
+    assert!(events(&o).iter().any(|e| e["type"] == "note"
+        && e["message"]
+            .as_str()
+            .unwrap()
+            .contains(&format!("a rerun of {}", first["run"].as_str().unwrap()))));
 }
 
 #[test]
@@ -533,7 +597,7 @@ fn exec_adapter_runs_any_cli_and_kills_on_timeout() {
     let env = Env::new("exec");
     // One reply that satisfies every phase's schema, so a dumb CLI can play.
     let reply = |p: &str| {
-        let all = json!({"position": p, "claims": [], "confidence": 0.5, "strongest_objection": "o", "response": "r", "stance": "hold", "moved_by": "", "outcome": "winner", "winner": "A", "decision": "A is right", "arguments": [{"point": "l", "by": ["A"]}], "counterarguments": [{"point": "d", "by": ["B"], "response": "r", "status": "answered"}], "conceded": [], "scores": [{"participant": "A", "evidence": 9, "logic": 9, "objection": 9, "practicality": 9, "reason": "r"}, {"participant": "B", "evidence": 1, "logic": 1, "objection": 1, "practicality": 1, "reason": "r"}]});
+        let all = json!({"position": p, "claims": [], "confidence": 0.5, "strongest_objection": "o", "response": "r", "stance": "hold", "moved_by": "", "outcome": "winner", "winner": "A", "question_summary": "q", "decision": "A is right", "detail": "d", "arguments": [{"point": "l", "by": ["A"]}], "counterarguments": [{"point": "d", "by": ["B"], "response": "r", "status": "answered"}], "conceded": [], "scores": [{"participant": "A", "evidence": 9, "logic": 9, "objection": 9, "practicality": 9, "reason": "r"}, {"participant": "B", "evidence": 1, "logic": 1, "objection": 1, "practicality": 1, "reason": "r"}]});
         env.fixture(p, all)
     };
     let (tabs, spaces) = (reply("Tabs"), reply("Spaces"));

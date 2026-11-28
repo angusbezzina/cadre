@@ -6,9 +6,9 @@
 use crate::debate::{
     judged_line, outcome_line, shown, AgentRef, ArgumentOut, CounterOut, Status, Verdict,
 };
-use crate::limits::Length;
-use crate::recipes::{display_name, stamp, EmitOpts, Who};
-use crate::store::TurnRecord;
+use crate::limits::{words, Length};
+use crate::recipes::{display_name, Who};
+use crate::store::{RunInputs, TurnRecord};
 use crate::util::{html_escape, inline_html, long_date, truncate};
 use anyhow::Result;
 use serde_json::Value;
@@ -63,9 +63,11 @@ impl People {
         }
     }
 
+    /// The agent's swatch and name. Its letter shows only on transcript
+    /// turns, where the agents' own text refers to "participant B".
     fn html(&self, letter: &str) -> String {
         let (n, name, _) = self.get(letter);
-        who_span(n, &name, letter.trim())
+        who_span(n, &name, "")
     }
 }
 
@@ -148,11 +150,38 @@ fn secs(ms: u64) -> String {
     }
 }
 
+/// The answer in one sentence, the paragraph under it, then how it came out.
 fn head_html(v: &Verdict) -> String {
+    let detail = match v.detail.trim() {
+        "" => String::new(),
+        d => format!("<p class=\"detail\">{}</p>", inline_html(d)),
+    };
     format!(
-        "<p class=\"decision\">{}</p><p class=\"outcome-line\">{}</p>",
+        "<p class=\"decision\">{}</p>{detail}<p class=\"outcome-line\">{}</p>",
         inline_html(&v.decision),
         html_escape(&outcome_line(v))
+    )
+}
+
+/// A question this short is its own summary.
+const SHORT_QUESTION: usize = 25;
+
+/// The question in one line, with the question as asked behind a disclosure.
+/// A short question shows as it is; a long one with no summary (an older run)
+/// shows whole, in body type.
+fn question_html(v: &Verdict) -> String {
+    let q = v.question.trim();
+    let summary = v.question_summary.trim();
+    if words(q) <= SHORT_QUESTION {
+        return format!("<p class=\"asked\">{}</p>", inline_html(q));
+    }
+    if summary.is_empty() {
+        return format!("<p class=\"question\">{}</p>", inline_html(q));
+    }
+    format!(
+        "<p class=\"asked\">{}</p><details class=\"full-question\"><summary><span class=\"when-closed\">Show the full question</span><span class=\"when-open\">Hide the full question</span></summary><p class=\"question\">{}</p></details>",
+        inline_html(summary),
+        inline_html(q)
     )
 }
 
@@ -195,7 +224,7 @@ fn counters_html(people: &People, cs: &[CounterOut]) -> String {
         s.push_str(&format!(
             "<li><p>{} {}</p>{response}</li>",
             inline_html(unnumbered(&c.point)),
-            by_html(people, &c.by, "raised by ")
+            by_html(people, &c.by, "")
         ));
     }
     s.push_str("</ul>");
@@ -253,10 +282,11 @@ fn verdict_sections(v: &Verdict, people: &People) -> String {
     if !counters.is_empty() {
         s.push_str(&format!(
             "<section id=\"against\"><h2>{}</h2>",
+            // A soft hyphen: the name breaks only where its column is narrow (print).
             if counters.len() == 1 {
-                "Counterargument"
+                "Counter&shy;argument"
             } else {
-                "Counterarguments"
+                "Counter&shy;arguments"
             }
         ));
         s.push_str(&counters_html(people, counters));
@@ -522,10 +552,14 @@ fn ballot(people: &People, label: &str, rec: &TurnRecord) -> String {
         ));
     }
     format!(
-        "<li class=\"turn\" data-agent=\"{}\">{}<p class=\"label\">Its decision</p><p>{}</p>{}{more}</li>",
+        "<li class=\"turn\" data-agent=\"{}\">{}<p class=\"label\">Its decision</p><p><strong>{}</strong>{}</p>{}{more}</li>",
         people.get(label).0,
         turn_head(people, label, Some(rec), &pick, &outcome, false),
         inline_html(&text(v, "decision")),
+        match text(v, "detail") {
+            d if d.is_empty() => d,
+            d => format!(" {}", inline_html(&d)),
+        },
         scores_table(&rows, people)
     )
 }
@@ -534,10 +568,9 @@ fn agents_html(people: &People) -> String {
     let mut s = String::from("<ul class=\"agents\">");
     for (i, w) in people.who.iter().enumerate() {
         s.push_str(&format!(
-            "<li data-agent=\"{}\"><span class=\"swatch\"></span><span class=\"name\">{}</span><span class=\"letter\">{}</span>{}</li>",
+            "<li data-agent=\"{}\"><span class=\"swatch\"></span><span class=\"name\">{}</span>{}</li>",
             i % 6 + 1,
             html_escape(&display_name(w)),
-            html_escape(&w.label),
             w.model
                 .as_deref()
                 .filter(|m| !display_name(w).ends_with(m))
@@ -547,6 +580,94 @@ fn agents_html(people: &People) -> String {
     }
     s.push_str("</ul>");
     s
+}
+
+/// When a run started, read from its run.json.
+struct When {
+    /// 2026-11-27T18:16:08Z, for the page's script to show in local time.
+    iso: String,
+    /// 27 Nov 2026 · 18:16 UTC
+    short: String,
+    /// 27 November 2026
+    long: String,
+}
+
+fn run_when(run_dir: &Path) -> Option<When> {
+    const MONTHS: [&str; 12] = [
+        "January",
+        "February",
+        "March",
+        "April",
+        "May",
+        "June",
+        "July",
+        "August",
+        "September",
+        "October",
+        "November",
+        "December",
+    ];
+    let run: Value =
+        serde_json::from_str(&std::fs::read_to_string(run_dir.join("run.json")).ok()?).ok()?;
+    let c = run["created"].as_str()?;
+    let (year, day, hour, minute) = (c.get(0..4)?, c.get(8..10)?, c.get(11..13)?, c.get(14..16)?);
+    let month = MONTHS.get(c.get(5..7)?.parse::<usize>().ok()?.checked_sub(1)?)?;
+    let day = day.trim_start_matches('0');
+    Some(When {
+        iso: format!("{}Z", c.get(0..19)?),
+        short: format!("{day} {} {year} · {hour}:{minute} UTC", &month[..3]),
+        long: format!("{day} {month} {year}"),
+    })
+}
+
+const RERUN_ICON: &str = "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path d=\"M13.5 8a5.5 5.5 0 1 1-1.6-3.9\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\"/><path d=\"M13.6 2.2v3.4h-3.4\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"1.6\" stroke-linecap=\"round\" stroke-linejoin=\"round\"/></svg>";
+
+/// The run badge: when the debate ran, and a button that opens the re-run
+/// dialog. The page's script shows the button only when it can work.
+fn run_badge(v: &Verdict, when: Option<&When>, elapsed_secs: Option<u64>) -> String {
+    let mut tip = format!("cadre run {}", v.run);
+    if let Some(s) = elapsed_secs {
+        tip.push_str(&format!(", took {}", secs(s * 1000)));
+    }
+    let time = match when {
+        Some(w) => format!(
+            "<time class=\"when\" datetime=\"{}\" title=\"{}\">{}</time>",
+            w.iso,
+            html_escape(&tip),
+            html_escape(&w.short)
+        ),
+        None => format!(
+            "<span class=\"when\" title=\"{}\">{}</span>",
+            html_escape(&tip),
+            html_escape(&long_date())
+        ),
+    };
+    format!(
+        "<div class=\"run\">{time}<button type=\"button\" class=\"rerun\" aria-haspopup=\"dialog\" aria-controls=\"rerun\" aria-label=\"Run this debate again\" title=\"Run this debate again\" hidden>{RERUN_ICON}</button></div>"
+    )
+}
+
+/// The settings the re-run dialog starts from, as JSON for the page's script;
+/// `null` when the run's inputs cannot be read.
+fn run_data(run_dir: &Path, v: &Verdict) -> String {
+    let inputs = std::fs::read_to_string(run_dir.join("run.json"))
+        .ok()
+        .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+        .and_then(|r| serde_json::from_value::<RunInputs>(r["inputs"].clone()).ok());
+    let data = match inputs {
+        Some(RunInputs::Debate(i)) => serde_json::json!({
+            "run": v.run,
+            "agents": i.agents,
+            "rounds": i.rounds,
+            "judge": i.judge,
+            "grounded": i.grounded,
+            "length": i.length,
+            "context": i.context.len(),
+        }),
+        _ => Value::Null,
+    };
+    // Inside a <script> element, "</" would end it early.
+    data.to_string().replace('<', "\\u003c")
 }
 
 pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String {
@@ -625,28 +746,27 @@ pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String 
     } else {
         String::new()
     };
-    let opts = EmitOpts {
-        format: crate::config::Format::Html,
-        template: None,
-        date: long_date(),
-        run: v.run.clone(),
-        elapsed_secs,
-        participants: people.who.clone(),
-    };
+    let when = run_when(run_dir);
     let names: Vec<String> = people.who.iter().map(display_name).collect();
-    let byline = format!("Debated with cadre by {}, {}", names.join(", "), opts.date);
-    let title = format!(
-        "Debate: {}",
-        truncate(v.question.trim().lines().next().unwrap_or(""), 80)
+    let byline = format!(
+        "Debated with cadre by {}, {}",
+        names.join(", "),
+        when.as_ref().map_or_else(long_date, |w| w.long.clone())
     );
+    let title = match v.question_summary.trim() {
+        "" => truncate(v.question.trim().lines().next().unwrap_or(""), 80),
+        s => truncate(s, 120),
+    };
+    let title = format!("Debate: {title}");
     let mut out = TEMPLATE.to_string();
     for (slot, value) in [
         ("{{content}}", content),
         ("{{decision}}", head_html(v)),
         ("{{toc}}", toc_html),
-        ("{{question}}", inline_html(v.question.trim())),
+        ("{{question}}", question_html(v)),
         ("{{agents}}", agents_html(&people)),
-        ("{{stamp}}", html_escape(&stamp(&opts))),
+        ("{{stamp}}", run_badge(v, when.as_ref(), elapsed_secs)),
+        ("{{run_data}}", run_data(run_dir, v)),
         ("{{byline}}", html_escape(&byline)),
         ("{{title}}", html_escape(&title)),
     ] {

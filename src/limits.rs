@@ -9,7 +9,8 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Length {
-    /// The decision, its three strongest arguments and the top counterargument.
+    /// The decision and its paragraph, the three strongest arguments and the
+    /// top counterargument.
     Short,
     /// The whole brief and the scores: one page.
     #[default]
@@ -22,7 +23,9 @@ pub enum Length {
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq, Eq)]
 #[serde(default)]
 pub struct Limits {
+    pub question_summary: usize,
     pub decision: usize,
+    pub detail: usize,
     pub arguments: usize,
     pub argument: usize,
     pub counterarguments: usize,
@@ -37,7 +40,9 @@ pub struct Limits {
 impl Default for Limits {
     fn default() -> Self {
         Limits {
-            decision: 40,
+            question_summary: 15,
+            decision: 25,
+            detail: 60,
             arguments: 5,
             argument: 30,
             counterarguments: 3,
@@ -51,12 +56,14 @@ impl Default for Limits {
     }
 }
 
-pub const KEYS: &str = "decision, arguments, argument, counterarguments, counterargument, position, claims, claim, response, reason";
+pub const KEYS: &str = "question_summary, decision, detail, arguments, argument, counterarguments, counterargument, position, claims, claim, response, reason";
 
 impl Limits {
     pub fn set(&mut self, key: &str, value: usize) -> Result<(), String> {
         let slot = match key {
+            "question_summary" => &mut self.question_summary,
             "decision" => &mut self.decision,
+            "detail" => &mut self.detail,
             "arguments" => &mut self.arguments,
             "argument" => &mut self.argument,
             "counterarguments" => &mut self.counterarguments,
@@ -122,6 +129,40 @@ pub fn words(s: &str) -> usize {
 /// Models cannot count words exactly, so a limit has a quarter's slack.
 fn ceiling(limit: usize) -> usize {
     limit + limit / 4
+}
+
+/// Where the first sentence of `s` ends when another follows it: a stop, a
+/// space, then a capital, a digit or bold. A stop after a common abbreviation
+/// does not end one, and neither does one inside a name like `AGENTS.md`.
+pub fn first_sentence_end(s: &str) -> Option<usize> {
+    const ABBREVIATIONS: [&str; 8] = ["e.g", "i.e", "vs", "etc", "cf", "approx", "no", "incl"];
+    let chars: Vec<(usize, char)> = s.char_indices().collect();
+    for (k, &(i, c)) in chars.iter().enumerate() {
+        if !matches!(c, '.' | '!' | '?') {
+            continue;
+        }
+        let mut m = k + 1;
+        if !chars.get(m).is_some_and(|(_, n)| n.is_whitespace()) {
+            continue;
+        }
+        while chars.get(m).is_some_and(|(_, n)| n.is_whitespace()) {
+            m += 1;
+        }
+        let &(_, next) = chars.get(m)?;
+        if !(next.is_uppercase() || next.is_ascii_digit() || next == '*') {
+            continue;
+        }
+        let word = s[..i]
+            .rsplit(|ch: char| ch.is_whitespace() || ch == '(')
+            .next()
+            .unwrap_or("")
+            .to_lowercase();
+        if ABBREVIATIONS.contains(&word.as_str()) {
+            continue;
+        }
+        return Some(i + c.len_utf8());
+    }
+    None
 }
 
 /// Cuts `s` to its limit: whole sentences while they fit, else the first
@@ -190,6 +231,26 @@ impl Fit {
         }
     }
 
+    /// `s` must be one sentence. Strict, a second one is sent back; relaxed,
+    /// it moves to the front of `rest`, the paragraph that follows `s`.
+    pub fn one_sentence(&mut self, name: &str, s: &mut String, rest_name: &str, rest: &mut String) {
+        let Some(end) = first_sentence_end(s.trim()) else {
+            return;
+        };
+        if self.relaxed {
+            let head = s.trim()[..end].to_string();
+            let tail = s.trim()[end..].trim().to_string();
+            *rest = format!("{tail} {}", rest.trim()).trim().to_string();
+            *s = head;
+            self.trimmed
+                .push(format!("{name} (its second sentence moved to {rest_name})"));
+        } else {
+            self.over.push(format!(
+                "{name} is more than one sentence: keep the one that answers and move the rest to {rest_name}"
+            ));
+        }
+    }
+
     /// A list over its count keeps its first items: lists come strongest
     /// first, so this needs no second turn.
     pub fn cap<T>(&mut self, name: &str, items: &mut Vec<T>, max: usize) {
@@ -237,6 +298,22 @@ mod tests {
         assert_eq!(trim_to("a **b c d e f g** h", 4), "a b c d…");
         assert_eq!(trim_to(s, 0), s);
         assert_eq!(trim_to("a b c d e", 4), "a b c d e");
+    }
+
+    #[test]
+    fn finds_where_the_first_sentence_ends() {
+        assert_eq!(first_sentence_end("Use it. Then stop."), Some(7));
+        assert_eq!(first_sentence_end("Use AGENTS.md plus Ruff."), None);
+        assert_eq!(first_sentence_end("Pick one, e.g. Ruff, now."), None);
+        assert_eq!(first_sentence_end("Ship v2. 3 teams wait."), Some(8));
+        assert_eq!(first_sentence_end("One sentence only."), None);
+        let (mut s, mut rest) = ("Do A. Then B.".to_string(), "More.".to_string());
+        let mut f = Fit::new(false);
+        f.one_sentence("decision", &mut s, "detail", &mut rest);
+        assert!(f.done().unwrap_err().contains("more than one sentence"));
+        let mut f = Fit::new(true);
+        f.one_sentence("decision", &mut s, "detail", &mut rest);
+        assert_eq!((s.as_str(), rest.as_str()), ("Do A.", "Then B. More."));
     }
 
     #[test]

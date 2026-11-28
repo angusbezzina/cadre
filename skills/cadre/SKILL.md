@@ -24,7 +24,7 @@ Not for facts one lookup answers, for edits to code, or for anything urgent: a d
 - **Write the question in full.** The other agents see only the question, so include the context, constraints and what a good answer decides. Pipe a long one on stdin: `cadre debate - --json < question.md`.
 - **Files go to every vendor.** `--grounded` lets every agent in the roster read the current directory, and `--context FILE` sends that file to all of them. Use either only when the user agreed to share those files with those vendors.
 - **Pick a length from what the user asked for:** a quick answer is `--length short`, a normal request is the default `page`, and "show me everything" or "the whole debate" is `--length full`. The JSON always holds the whole brief; length changes what the terminal and the report show.
-- **Limits.** If the user wants longer or shorter answers, pass `--limit decision=60,argument=40` (`cadre prime` lists the keys).
+- **Limits.** If the user wants longer or shorter answers, pass `--limit detail=100,argument=40` (`cadre prime` lists the keys).
 - Always pass `--json` and read the one JSON object on stdout; stderr carries progress events. Run it in the background when you can.
 - Exit codes: 0 done · 5 a tie (still a result: relay it) · 2 bad usage · 3 too few agents · 4 too many agents failed · 6 timeout · 130 cancelled (`cadre resume <run>` finishes it).
 
@@ -33,13 +33,14 @@ Not for facts one lookup answers, for edits to code, or for anything urgent: a d
 Use this shape at every length; a shorter length only means fewer items:
 
 ```
-**Decision:** <decision, word for word, keeping its **bold**>
+**Decision:** <decision, word for word>
+<detail, word for word>
 
 **Why:**
 - <arguments[0].point> (<by[].agent, comma-separated>)
 - ...
 
-**Counterargument:** <counterarguments[0].point> (raised by <by[].agent>)
+**Counterargument:** <counterarguments[0].point> (<by[].agent, comma-separated>)
 <Answered | Still open>: <response>
 
 <How it came out: outcome, winner.agent and winner.model. Add "the judge also debated" when

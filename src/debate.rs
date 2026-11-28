@@ -142,7 +142,11 @@ pub struct Judgement {
     pub outcome: Outcome,
     #[serde(default)]
     pub winner: String,
+    #[serde(default)]
+    pub question_summary: String,
     pub decision: String,
+    #[serde(default)]
+    pub detail: String,
     #[serde(default)]
     pub arguments: Vec<Argument>,
     #[serde(default)]
@@ -215,11 +219,17 @@ pub struct Verdict {
     pub run: String,
     pub kind: String,
     pub question: String,
+    /// The question in one line, for a reader who has not seen it.
+    #[serde(default)]
+    pub question_summary: String,
     pub outcome: Outcome,
     pub winner: Option<AgentRef>,
-    /// The answer to the question; the clause that decides it is in **bold**.
-    /// On a tie: the options, and what would settle between them.
+    /// The answer in one sentence. On a tie, the options.
     pub decision: String,
+    /// The paragraph under it: when it holds, what to do first, what would
+    /// change it. On a tie, what would settle between the options.
+    #[serde(default)]
+    pub detail: String,
     /// The points that decide it, strongest first.
     pub arguments: Vec<ArgumentOut>,
     /// The strongest points against it, each answered or still open.
@@ -263,7 +273,9 @@ fn judgement_schema() -> Value {
     obj(vec![
         ("outcome", en(&["winner", "consensus", "tie"])),
         ("winner", s()),
+        ("question_summary", s()),
         ("decision", s()),
+        ("detail", s()),
         (
             "arguments",
             arr(obj(vec![("point", s()), ("by", arr(s()))])),
@@ -320,8 +332,23 @@ fn fit_rebuttal(r: &mut Rebuttal, lim: &Limits, relaxed: bool) -> Result<(), Str
 
 fn fit_judgement(j: &mut Judgement, lim: &Limits, relaxed: bool) -> Result<(), String> {
     let mut f = Fit::new(relaxed);
+    f.require(
+        !j.question_summary.trim().is_empty(),
+        "question_summary is empty: restate the question in one line",
+    );
+    f.text(
+        "question_summary",
+        &mut j.question_summary,
+        lim.question_summary,
+    );
     f.require(!j.decision.trim().is_empty(), "decision is empty");
+    f.one_sentence("decision", &mut j.decision, "detail", &mut j.detail);
     f.text("decision", &mut j.decision, lim.decision);
+    f.require(
+        !j.detail.trim().is_empty(),
+        "detail is empty: give the paragraph under the decision",
+    );
+    f.text("detail", &mut j.detail, lim.detail);
     j.arguments.retain(|a| !a.point.trim().is_empty());
     f.require(
         !j.arguments.is_empty(),
@@ -649,9 +676,11 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
             None => String::new(),
         };
         format!(
-            "{qb}\n\nThe debate, one block per participant:\n{transcript}{self_rule}\n\nScore every participant from 0 to 10 on each of:\n- evidence: claims are backed by evidence or sound reasoning.\n- logic: the argument is valid and consistent.\n- objection: the strongest opposing point was answered, not dodged.\n- practicality: the position works in the real situation the question describes.\nGive a reason per participant{reason_w}.\n\nThen decide the outcome:\n- winner: one participant's final position is the best answer. Set winner to its letter.\n- consensus: the final positions are substantially the same answer. Set winner to the letter whose statement of it is best.\n- tie: two or more different positions are equally strong. Leave winner empty.\n\nFinally write the brief a reader will act on. Write it about the question, not about the debate, and name no participant by letter in its text; the by fields say who.\n- decision{dec_w}: the answer to the question, stated as the answer or as what to do. Put the clause that decides it in **bold**. On a tie, state the options and what would settle between them.\n- arguments: the points that decide it, strongest first, {arg_n}, each{arg_w}. Set by to the letters of the participants who made the point.\n- counterarguments: the strongest points against the decision, strongest first, {ctr_n}, each{ctr_w}. Give at least one even when everyone agreed. Set by to the letters of those who raised it, response{ctr_w} to how the debate answered it or what is still unknown, and status to answered or open.\n- conceded: points the other participants conceded or failed to answer, at most three.\nThe word limits are firm: a longer answer is sent back.",
+            "{qb}\n\nThe debate, one block per participant:\n{transcript}{self_rule}\n\nScore every participant from 0 to 10 on each of:\n- evidence: claims are backed by evidence or sound reasoning.\n- logic: the argument is valid and consistent.\n- objection: the strongest opposing point was answered, not dodged.\n- practicality: the position works in the real situation the question describes.\nGive a reason per participant{reason_w}.\n\nThen decide the outcome:\n- winner: one participant's final position is the best answer. Set winner to its letter.\n- consensus: the final positions are substantially the same answer. Set winner to the letter whose statement of it is best.\n- tie: two or more different positions are equally strong. Leave winner empty.\n\nFinally write the brief a reader will act on. Write it about the question, not about the debate, and name no participant by letter in its text; the by fields say who.\n- question_summary{qs_w}: the question restated in one line and phrased as a question, so a reader knows what was asked without reading all of it.\n- decision{dec_w}: one sentence that answers the question, stated as the answer or as what to do. No markdown. On a tie, one sentence naming the options.\n- detail{det_w}: one paragraph under the decision: when it holds, what to do first, and what would change it. On a tie, what would settle between the options.\n- arguments: the points that decide it, strongest first, {arg_n}, each{arg_w}. Set by to the letters of the participants who made the point.\n- counterarguments: the strongest points against the decision, strongest first, {ctr_n}, each{ctr_w}. Give at least one even when everyone agreed. Set by to the letters of those who raised it, response{ctr_w} to how the debate answered it or what is still unknown, and status to answered or open.\n- conceded: points the other participants conceded or failed to answer, at most three.\nThe word limits are firm: a longer answer is sent back.",
             reason_w = words_note(lim.reason),
+            qs_w = words_note(lim.question_summary),
             dec_w = words_note(lim.decision),
+            det_w = words_note(lim.detail),
             arg_n = count_note(lim.arguments, "as many as decide it"),
             arg_w = words_note(lim.argument),
             ctr_n = count_note(lim.counterarguments, "as many as matter"),
@@ -934,9 +963,11 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         run: store.id.clone(),
         kind: "debate".into(),
         question: inp.question.clone(),
+        question_summary: judgement.question_summary.trim().to_string(),
         outcome: judgement.outcome,
         winner,
         decision: judgement.decision.trim().to_string(),
+        detail: judgement.detail.trim().to_string(),
         arguments: judgement
             .arguments
             .iter()
@@ -1044,7 +1075,7 @@ pub fn outcome_line(v: &Verdict) -> String {
         (Outcome::Consensus, Some(w)) => {
             format!("Consensus of {alive}; best stated by {}", who(w))
         }
-        (Outcome::Winner, Some(w)) => format!("Won by {} [{}]", who(w), w.label),
+        (Outcome::Winner, Some(w)) => format!("Won by {}", who(w)),
         _ => "Tie: no single answer won".to_string(),
     }
 }
@@ -1120,7 +1151,11 @@ pub fn human_text(v: &Verdict, length: Length) -> String {
     const W: usize = 78;
     let mut s = String::from("Decision\n");
     s.push_str(&wrap(&plain(&v.decision), "  ", W));
-    s.push_str(&format!("  {}\n", outcome_line(v)));
+    if !v.detail.trim().is_empty() {
+        s.push('\n');
+        s.push_str(&wrap(&plain(&v.detail), "  ", W));
+    }
+    s.push_str(&format!("\n  {}\n", outcome_line(v)));
     let (args, counters) = shown(v, length);
     if !args.is_empty() {
         s.push_str("\nWhy\n");
@@ -1146,7 +1181,7 @@ pub fn human_text(v: &Verdict, length: Length) -> String {
             let by = if by.is_empty() {
                 String::new()
             } else {
-                format!(" (raised by {by})")
+                format!(" ({by})")
             };
             let body = wrap(&format!("{}{by}", plain(&c.point)), "    ", W);
             s.push_str(&format!("  - {}", body.trim_start()));

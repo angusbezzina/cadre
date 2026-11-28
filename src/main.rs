@@ -99,6 +99,11 @@ enum Cmd {
     },
     /// Finish an interrupted run without repeating finished turns
     Resume { run: String },
+    /// Debate a finished run's question again, with its settings unless you change them
+    #[command(
+        after_help = "Examples:\n  cadre rerun last\n  cadre rerun 20261127-181608-3a1d --agents claude,codex --rounds 1 --judge panel"
+    )]
+    Rerun(RerunArgs),
     /// List recent runs
     Runs {
         #[arg(long, default_value_t = 20)]
@@ -204,6 +209,37 @@ struct DebateArgs {
     /// Override a length limit for this run, e.g. decision=60 or claims=3 (0 turns one off; repeatable or comma-separated)
     #[arg(long = "limit", value_delimiter = ',', value_name = "KEY=WORDS")]
     limits: Vec<String>,
+}
+
+/// What `cadre rerun` may change; everything else comes from the run.
+#[derive(Args)]
+struct RerunArgs {
+    /// Run id, a prefix of one, or `last`
+    run: String,
+    /// Agents to convene instead, comma-separated (agent or agent:model)
+    #[arg(long, value_delimiter = ',')]
+    agents: Vec<String>,
+    /// Rebuttal rounds after the openings
+    #[arg(long)]
+    rounds: Option<u32>,
+    /// Judge: an agent, or `panel`
+    #[arg(long)]
+    judge: Option<String>,
+    /// How much of the result to show: short, page or full
+    #[arg(long)]
+    length: Option<Length>,
+    /// Override a length limit, e.g. detail=100 (repeatable or comma-separated)
+    #[arg(long = "limit", value_delimiter = ',', value_name = "KEY=WORDS")]
+    limits: Vec<String>,
+    /// Let the agents read the folder the run debated in (read-only)
+    #[arg(long, conflicts_with = "ungrounded")]
+    grounded: bool,
+    /// Keep the agents out of that folder
+    #[arg(long)]
+    ungrounded: bool,
+    /// Seconds each turn may take
+    #[arg(long)]
+    timeout: Option<u64>,
 }
 
 #[derive(Args)]
@@ -323,6 +359,7 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
             sub: TemplatesCmd::Export { dir, force },
         } => cmd_templates_export(dir, force, json),
         Cmd::Resume { run } => cmd_resume(&run, json),
+        Cmd::Rerun(a) => cmd_rerun(a, json),
         Cmd::Runs { limit } => cmd_runs(limit, json),
         Cmd::Schema { name } => {
             println!("{}", serde_json::to_string_pretty(&output_schema(name))?);
@@ -587,6 +624,64 @@ fn cmd_resume(run: &str, json: bool) -> Result<i32> {
         RunInputs::Debate(i) => finish_debate(&cfg, &store, &i, json),
         RunInputs::Collab(i) => finish_collab(&cfg, &store, &i, json),
     }
+}
+
+/// A new run of an old debate: its question, context and folder, with the
+/// settings it ran under except those given here.
+fn cmd_rerun(a: RerunArgs, json: bool) -> Result<i32> {
+    guard_depth()?;
+    let cfg = Config::load()?;
+    let dir = store::resolve(&a.run)?;
+    let run: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("run.json"))?)?;
+    let RunInputs::Debate(mut inputs) = serde_json::from_value(run["inputs"].clone())
+        .map_err(|e| exit(USAGE, format!("run {} cannot be read: {e}", dir.display())))?
+    else {
+        return Err(exit(
+            USAGE,
+            "rerun repeats a debate; start a collab again with `cadre collab`",
+        ));
+    };
+    if !a.agents.is_empty() {
+        inputs.agents = resolve_roster(&cfg, &a.agents)?.0;
+    }
+    if let Some(r) = a.rounds {
+        inputs.rounds = r;
+    }
+    if let Some(j) = a.judge {
+        if j != "panel" {
+            cfg.agent(&j)?;
+        }
+        inputs.judge = j;
+        inputs.judge_source = "chosen with --judge".into();
+    }
+    if let Some(l) = a.length {
+        inputs.length = l;
+    }
+    for pair in &a.limits {
+        inputs
+            .limits
+            .set_pair(pair)
+            .map_err(|e| exit(USAGE, format!("--limit {e}")))?;
+    }
+    if a.grounded || a.ungrounded {
+        inputs.grounded = a.grounded;
+    }
+    if let Some(t) = a.timeout {
+        inputs.timeout_secs = t;
+    }
+    if inputs.grounded && !inputs.cwd.is_dir() {
+        return Err(exit(
+            USAGE,
+            format!(
+                "the run read {}, which is gone; rerun it with --ungrounded",
+                inputs.cwd.display()
+            ),
+        ));
+    }
+    inputs.out = None;
+    let store = Store::create(&RunInputs::Debate(inputs.clone()), json)?;
+    store.note(format!("a rerun of {}", run["id"].as_str().unwrap_or("")));
+    finish_debate(&cfg, &store, &inputs, json)
 }
 
 fn cmd_show(
@@ -998,7 +1093,7 @@ fn cmd_init(force: bool, json: bool) -> Result<i32> {
         None => text.push_str("# judge = \"claude\"   # or \"panel\"\n"),
     }
     text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"md\"     # one-pager format: md or html\n# templates_dir = \"~/cadre-templates\"   # your onepager.html and mock.html (cadre templates export)\n\n");
-    text.push_str("# How much of a debate's result to show: short (the decision, three arguments, one\n# counterargument), page (the whole brief and the scores) or full (every turn too).\n# length = \"page\"\n\n");
+    text.push_str("# How much of a debate's result to show: short (the decision and its paragraph, three\n# arguments, one counterargument), page (the whole brief and the scores) or full (every turn too).\n# length = \"page\"\n\n");
     text.push_str("# Word limits for debate answers, and how many items a list may hold. An answer over\n# a limit is sent back once, then cut at a sentence. 0 turns a limit off. These are the\n# defaults; uncomment one to change it, or use `--limit key=n` for one run.\n# [limits]\n");
     let defaults = toml::to_string(&limits::Limits::default()).unwrap_or_default();
     for line in defaults.lines() {
@@ -1049,13 +1144,13 @@ fn output_schema(name: SchemaName) -> Value {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "cadre debate verdict",
             "type": "object",
-            "required": ["schemaVersion", "run", "kind", "question", "outcome", "winner", "decision", "arguments", "counterarguments", "scores", "judge", "participants", "length", "limits"],
+            "required": ["schemaVersion", "run", "kind", "question", "question_summary", "outcome", "winner", "decision", "detail", "arguments", "counterarguments", "scores", "judge", "participants", "length", "limits"],
             "properties": {
                 "schemaVersion": {"const": store::SCHEMA_VERSION},
-                "run": str_, "kind": {"const": "debate"}, "question": str_,
+                "run": str_, "kind": {"const": "debate"}, "question": str_, "question_summary": str_,
                 "outcome": {"enum": ["winner", "consensus", "tie"]},
                 "winner": agent_ref,
-                "decision": str_,
+                "decision": str_, "detail": str_,
                 "arguments": {"type": "array", "items": {"type": "object", "required": ["point", "by"], "properties": {"point": str_, "by": {"type": "array", "items": agent_ref}}}},
                 "counterarguments": {"type": "array", "items": {"type": "object", "required": ["point", "by", "response", "status"], "properties": {
                     "point": str_, "by": {"type": "array", "items": agent_ref}, "response": str_, "status": {"enum": ["answered", "open"]}}}},

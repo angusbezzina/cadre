@@ -1,3 +1,5 @@
+<p align="center"><img src="assets/cadre-logo.png" alt="cadre" width="240"></p>
+
 # cadre
 
 Convene the AI agents on your machine to **debate** a question or **collaborate** on an artifact.
@@ -44,7 +46,7 @@ Either way the agent drives the `cadre` binary, so install that first. cadre run
 2. **Rebuttal** (`--rounds`, default 1). Each agent sees the others' positions anonymously (participant A, B, C), answers the strongest objection, and then holds, revises or concedes, citing what moved it. Rounds stop early once positions converge.
 3. **Judging.** The judge reads an anonymised transcript and scores evidence, logic, the objection handled and practicality (0 to 10 each), then picks `winner`, `consensus` or `tie`.
 
-The result leads with the **decision**: the answer to the question, with the clause that decides it in bold. Under it are the **arguments** that decide it, strongest first and with who made each, and the **counterarguments** against it, each with who raised it, how the debate answered it, and whether it is answered or still open. Then the winning agent and its model, what was conceded, and every score. A tie states the options and what would settle between them.
+The result restates the question in one line, then leads with the **decision**: the answer in one sentence, and under it a short paragraph on when it holds, what to do first and what would change it. Then come the **arguments** that decide it, strongest first and with who made each, and the **counterarguments** against it, each with who raised it, how the debate answered it, and whether it is answered or still open. Then the winning agent and its model, what was conceded, and every score. A tie names the options in that sentence, and its paragraph says what would settle between them.
 
 Every debate also writes `debate.html`, a report of the same result (`--out DIR` copies it).
 
@@ -54,7 +56,7 @@ Every debate also writes `debate.html`, a report of the same result (`--out DIR`
 
 | `--length` | Shows |
 | --- | --- |
-| `short` | The decision, its three strongest arguments and the top counterargument. |
+| `short` | The decision and its paragraph, the three strongest arguments and the top counterargument. |
 | `page` (default) | Every argument and counterargument, the scores and who judged: one printed page. |
 | `full` | The page, then what was conceded, the judges' reasons and every turn of the debate. |
 
@@ -64,11 +66,12 @@ Every answer has a length limit. An answer over one is sent back once to be shor
 
 | Limit | Default | Limit | Default |
 | --- | --- | --- | --- |
-| `decision` | 40 | `position` | 60 |
-| `arguments` (items) | 5 | `claims` (items) | 4 |
-| `argument` | 30 | `claim` | 40 |
-| `counterarguments` (items) | 3 | `response` | 80 |
-| `counterargument` | 30 | `reason` (each score's) | 30 |
+| `question_summary` | 15 | `counterargument` | 30 |
+| `decision` (one sentence) | 25 | `position` | 60 |
+| `detail` (its paragraph) | 60 | `claims` (items) | 4 |
+| `arguments` (items) | 5 | `claim` | 40 |
+| `argument` | 30 | `response` | 80 |
+| `counterarguments` (items) | 3 | `reason` (each score's) | 30 |
 
 Change them for every run in a `[limits]` table in the config, or for one run with `--limit decision=60,claims=3`. `0` turns a limit off. A link's target doesn't count, so file citations cost only their label.
 
@@ -110,6 +113,7 @@ templates_dir = "~/cadre-templates"
 - Exit codes: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 130 cancelled.
 - Each run lives in `~/.local/state/cadre/runs/<id>/`: `run.json`, `events.ndjson`, `turns/`, `result.json` and `out/`.
 - `cadre resume <id>` finishes an interrupted run without repeating finished turns.
+- `cadre rerun <id>` debates a finished run's question again, with its context, folder and settings unless you change them: `--agents`, `--rounds`, `--judge`, `--length`, `--limit`, `--grounded` or `--ungrounded`, `--timeout`. The report's run badge has a button that builds this command for you.
 - cadre never prompts. Agents run with no tools in an empty directory; `--grounded` lets them read the current directory, read-only.
 - A run started by cadre cannot start cadre (`CADRE_DEPTH`).
 
