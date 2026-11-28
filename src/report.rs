@@ -4,7 +4,7 @@
 //! run can be re-rendered without new calls.
 
 use crate::debate::{
-    judged_line, outcome_line, shown, AgentRef, ArgumentOut, CounterOut, Status, Verdict,
+    judged_line, shown, AgentRef, ArgumentOut, CounterOut, Outcome, Status, Verdict,
 };
 use crate::limits::{words, Length};
 use crate::recipes::{display_name, Who};
@@ -151,16 +151,59 @@ fn secs(ms: u64) -> String {
 }
 
 /// The answer in one sentence, the paragraph under it, then how it came out.
-fn head_html(v: &Verdict) -> String {
+fn head_html(v: &Verdict, people: &People) -> String {
     let detail = match v.detail.trim() {
         "" => String::new(),
         d => format!("<p class=\"detail\">{}</p>", inline_html(d)),
     };
     format!(
-        "<p class=\"decision\">{}</p>{detail}<p class=\"outcome-line\">{}</p>",
+        "<p class=\"decision\">{}</p>{detail}{}",
         inline_html(&v.decision),
-        html_escape(&outcome_line(v))
+        outcome_html(v, people)
     )
+}
+
+/// How the debate came out, as two labelled facts: the outcome, and whose
+/// answer it was, with that agent's colour and model.
+fn outcome_html(v: &Verdict, people: &People) -> String {
+    let total = v.participants.len();
+    let alive = v.participants.iter().filter(|p| p.failed.is_none()).count();
+    let dropped = if alive < total {
+        format!(" <span class=\"of\">({} dropped out)</span>", total - alive)
+    } else {
+        String::new()
+    };
+    let fact = |label: &str, value: String| format!("<div><dt>{label}</dt><dd>{value}</dd></div>");
+    let agent = |w: &AgentRef| {
+        let model = match w.model.as_deref().filter(|m| !w.agent.ends_with(m)) {
+            Some(m) => format!(" <span class=\"model\">{}</span>", html_escape(m)),
+            None => String::new(),
+        };
+        format!("{}{model}", people.html(&w.label))
+    };
+    let facts = match (&v.outcome, &v.winner) {
+        (Outcome::Consensus, Some(w)) => [
+            fact(
+                "Outcome",
+                format!("<strong>Consensus</strong>, all {alive} agreed{dropped}"),
+            ),
+            fact("Best stated by", agent(w)),
+        ]
+        .concat(),
+        (Outcome::Winner, Some(w)) => [
+            fact(
+                "Outcome",
+                format!("<strong>Decided</strong> by the judges{dropped}"),
+            ),
+            fact("Won by", agent(w)),
+        ]
+        .concat(),
+        _ => fact(
+            "Outcome",
+            format!("<strong>Tie</strong>: no single answer won{dropped}"),
+        ),
+    };
+    format!("<dl class=\"outcome-line\">{facts}</dl>")
 }
 
 /// A question this short is its own summary.
@@ -330,7 +373,21 @@ fn verdict_sections(v: &Verdict, people: &People) -> String {
         judge.push_str("; each score is the average of the others' scores");
     }
     judge.push('.');
-    s.push_str(&format!("<p class=\"judged\">{}</p>", html_escape(&judge)));
+    // A flag such as `--judge` reads as code and never breaks at its hyphens.
+    let judge = html_escape(&judge)
+        .split(' ')
+        .map(|w| match w.strip_prefix("--") {
+            Some(_) => {
+                let end = w.trim_end_matches([')', ';', ',', '.']).len();
+                format!("<code>{}</code>{}", &w[..end], &w[end..])
+            }
+            None => w.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    s.push_str(&format!(
+        "<aside class=\"notes\"><p class=\"judged\">{judge}</p>"
+    ));
     for p in &v.participants {
         if let Some(f) = &p.failed {
             s.push_str(&format!(
@@ -356,7 +413,7 @@ fn verdict_sections(v: &Verdict, people: &People) -> String {
             html_escape(&v.run)
         ));
     }
-    s.push_str("</section>");
+    s.push_str("</aside></section>");
     s
 }
 
@@ -588,8 +645,6 @@ struct When {
     iso: String,
     /// 27 Nov 2026 · 18:16 UTC
     short: String,
-    /// 27 November 2026
-    long: String,
 }
 
 fn run_when(run_dir: &Path) -> Option<When> {
@@ -616,7 +671,6 @@ fn run_when(run_dir: &Path) -> Option<When> {
     Some(When {
         iso: format!("{}Z", c.get(0..19)?),
         short: format!("{day} {} {year} · {hour}:{minute} UTC", &month[..3]),
-        long: format!("{day} {month} {year}"),
     })
 }
 
@@ -747,12 +801,6 @@ pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String 
         String::new()
     };
     let when = run_when(run_dir);
-    let names: Vec<String> = people.who.iter().map(display_name).collect();
-    let byline = format!(
-        "Debated with cadre by {}, {}",
-        names.join(", "),
-        when.as_ref().map_or_else(long_date, |w| w.long.clone())
-    );
     let title = match v.question_summary.trim() {
         "" => truncate(v.question.trim().lines().next().unwrap_or(""), 80),
         s => truncate(s, 120),
@@ -761,13 +809,12 @@ pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String 
     let mut out = TEMPLATE.to_string();
     for (slot, value) in [
         ("{{content}}", content),
-        ("{{decision}}", head_html(v)),
+        ("{{decision}}", head_html(v, &people)),
         ("{{toc}}", toc_html),
         ("{{question}}", question_html(v)),
         ("{{agents}}", agents_html(&people)),
         ("{{stamp}}", run_badge(v, when.as_ref(), elapsed_secs)),
         ("{{run_data}}", run_data(run_dir, v)),
-        ("{{byline}}", html_escape(&byline)),
         ("{{title}}", html_escape(&title)),
     ] {
         out = out.replace(slot, &value);
