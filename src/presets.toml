@@ -81,7 +81,7 @@ args = ["-p", "{prompt}", "--output-format", "json"]
 model_args = ["-m", "{model}"]
 version_args = ["--version"]
 sessions = ["~/.gemini/tmp"]
-auto = true
+# Not in the default roster until it is measured: nothing yet proves its tools are off.
 verified = false
 install_hint = "npm install -g @google/gemini-cli"
 signin_hint = "run `gemini` once and authenticate"
@@ -108,10 +108,199 @@ text = "/part/text"
 error_event_type = "error"
 error_text = "/error/message"
 
+# The CLIs below were measured from --help, their source and, where an
+# account was not needed, a run against a local model (docs/adapters.md).
+# Until run on a signed-in account they are unverified and never in the
+# default roster.
+
+[agents.copilot]
+kind = "exec"
+description = "GitHub Copilot CLI on your Copilot plan"
+command = "copilot"
+# Prompt on stdin. No system-prompt or schema flag: both go in the prompt.
+args = ["--output-format", "json", "--no-custom-instructions", "--disable-builtin-mcps", "--no-auto-update", "--no-ask-user"]
+model_args = ["--model", "{model}"]
+ungrounded_args = ["--available-tools", ""]
+grounded_args = ["--available-tools", "view", "grep", "glob"]
+version_args = ["--version"]
+# COPILOT_ALLOW_ALL would trust the cwd; a GH_TOKEN without Copilot scope overrides the login.
+env_remove = ["COPILOT_ALLOW_ALL", "COPILOT_MODEL", "COPILOT_AGENT_SESSION_ID", "COPILOT_CLI", "GH_TOKEN", "GITHUB_TOKEN"]
+sessions = ["~/.copilot/session-state"]
+verified = false
+failures = [{ contains = "no authentication information", class = "not_signed_in" }, { contains = "rate limited", class = "rate_limited" }]
+install_hint = "npm install -g @github/copilot"
+signin_hint = "run `copilot` once and /login"
+
+[agents.copilot.output]
+format = "ndjson"
+event_type = "assistant.message"
+text = "/data/content"
+model = "/data/model"
+error_event_type = "session.error"
+error_text = "/data/message"
+
+[agents.qwen]
+kind = "exec"
+description = "Qwen Code with whatever auth it is set up for"
+command = "qwen"
+# --safe-mode skips QWEN.md and other context files, hooks, extensions, skills
+# and MCP, and stops its background memory agent (which has write tools).
+args = ["-o", "stream-json", "--safe-mode", "--chat-recording", "false"]
+system_args = ["--system-prompt", "{system}"]
+schema_args = ["--json-schema", "{schema}"]
+model_args = ["-m", "{model}"]
+# There is no "no tools" switch and `*` is not accepted, so every tool is
+# named (Qwen Code 0.29.0). A tool added later would not be excluded.
+ungrounded_args = ["--exclude-tools", "agent,ask_user_question,autofix_pr,cron_create,cron_delete,cron_list,edit,enter_worktree,exit_plan_mode,exit_worktree,get_goal,glob,grep_search,list_agents,list_directory,loop_wakeup,manage_memory,notebook_edit,read_file,read_mcp_resource,record_artifact,report_findings,run_shell_command,save_memory,search_memory,send_message,skill,task_stop,todo_write,tool_call,tool_search,update_goal,web_fetch,web_search,write_file,zoom_image"]
+grounded_args = ["--exclude-tools", "agent,ask_user_question,autofix_pr,cron_create,cron_delete,cron_list,edit,enter_worktree,exit_plan_mode,exit_worktree,get_goal,list_agents,loop_wakeup,manage_memory,notebook_edit,read_mcp_resource,record_artifact,report_findings,run_shell_command,save_memory,search_memory,send_message,skill,task_stop,todo_write,tool_call,tool_search,update_goal,web_fetch,web_search,write_file,zoom_image"]
+version_args = ["--version"]
+env_remove = ["QWEN_CODE_SESSION_ID", "QWEN_CODE_SAFE_MODE"]
+sessions = ["~/.qwen/projects"]
+verified = false
+failures = [{ contains = "no auth type is selected", class = "not_signed_in" }]
+install_hint = "npm install -g @qwen-code/qwen-code"
+signin_hint = "run `qwen` once and choose how to sign in"
+
+[agents.qwen.output]
+format = "ndjson"
+event_type = "result"
+text = "/result"
+value = "/structured_result"
+error = "/is_error"
+error_text = "/error"
+usage = "/usage"
+
+[agents.goose]
+kind = "exec"
+description = "Goose (Block) with the provider it is configured for"
+command = "goose"
+args = ["run", "-q", "-i", "-", "--no-session", "--no-profile", "--output-format", "stream-json"]
+# Appends to Goose's own system prompt.
+system_args = ["--system", "{system}"]
+model_args = ["--model", "{model}"]
+version_args = ["--version"]
+# --no-profile drops every extension; one built-in tool that reads Goose's own
+# skills (load_skill) remains. It has no read-only mode, so --grounded runs
+# without file tools. No context files: NONE.md does not exist.
+env = { CONTEXT_FILE_NAMES = '["NONE.md"]' }
+env_remove = ["GOOSE_MODE"]
+sessions = ["~/.local/share/goose/sessions"]
+verified = false
+failures = [{ contains = "no provider configured", class = "not_signed_in" }]
+install_hint = "see https://block.github.io/goose/docs/getting-started/installation"
+signin_hint = "run `goose configure`"
+
+[agents.goose.output]
+format = "ndjson"
+event_type = "message"
+text = "/message/content/0/text"
+error_event_type = "error"
+error_text = "/error"
+
+[agents.crush]
+kind = "exec"
+description = "Crush (Charm) with the provider it is configured for"
+command = "crush"
+# The system prompt replaces Crush's own (and its AGENTS.md loading) from a
+# file; tools are disabled in a config folder of its own; its session data
+# goes to the per-call folder, not .crush/ in the project.
+args = ["run", "-q", "-D", "{files}/data", "--prompt", "coder={files}/system.md"]
+model_args = ["-m", "{model}"]
+version_args = ["--version"]
+env = { CRUSH_GLOBAL_CONFIG = "{files}/config" }
+env_remove = ["CRUSH_SESSION_ID", "CRUSH_CWD", "CRUSH_PROJECT_DIR"]
+verified = false
+install_hint = "brew install charmbracelet/tap/crush"
+signin_hint = "run `crush` once and choose a provider"
+
+[agents.crush.files]
+"system.md" = "{system}"
+"config/crush.json" = '{"options": {"disable_provider_auto_update": true, "disable_metrics": true, "disabled_tools": ["agent", "agent_dispatch", "agent_send", "agent_status", "agent_stop", "agentic_fetch", "bash", "crush_info", "crush_logs", "download", "edit", "fetch", "glob", "grep", "job_kill", "job_output", "ls", "lsp_call_hierarchy", "lsp_definition", "lsp_diagnostics", "lsp_references", "lsp_rename", "lsp_replace_symbol", "lsp_restart", "lsp_symbols", "multiedit", "question", "sourcegraph", "todos", "view", "web_fetch", "web_search", "write"]}}'
+
+[agents.crush.output]
+format = "text"
+
+[agents.kimi]
+kind = "exec"
+description = "Kimi Code (Moonshot) on your Kimi plan"
+command = "kimi"
+# -p is required (stdin is ignored). It would run every tool in -p mode, so
+# an agent file sets the tools (none, or read-only for --grounded) and
+# replaces the system prompt, which also drops AGENTS.md.
+args = ["-p", "{prompt}", "--output-format", "stream-json", "--skills-dir", "{files}/skills", "{extra}"]
+model_args = ["-m", "{model}"]
+ungrounded_args = ["--agent-file", "{files}/agent.md"]
+grounded_args = ["--agent-file", "{files}/agent-read.md"]
+version_args = ["--version"]
+env_remove = ["KIMI_CODE_SESSION_ID", "KIMI_SESSION_ID"]
+sessions = ["~/.kimi-code/sessions"]
+verified = false
+failures = [{ contains = "no model configured", class = "not_signed_in" }]
+install_hint = "npm install -g @moonshot-ai/kimi-code"
+signin_hint = "run `kimi` once and /login"
+
+[agents.kimi.files]
+"agent.md" = "---\nname: cadre\ndescription: A participant in a cadre debate\ntools: []\n---\n{system}\n"
+"agent-read.md" = "---\nname: cadre\ndescription: A participant in a cadre debate\ntools: [Read, Grep, Glob]\n---\n{system}\n"
+"skills/.keep" = ""
+
+[agents.kimi.output]
+format = "ndjson"
+type_key = "role"
+event_type = "assistant"
+text = "/content"
+
+[agents.cursor-agent]
+kind = "exec"
+description = "Cursor's CLI agent on your Cursor plan"
+command = "cursor-agent"
+# Ask mode is Cursor's read-only mode: it answers and changes nothing. There is
+# no public switch for no tools at all.
+args = ["-p", "--output-format", "json", "--trust", "--mode", "ask", "--exclude-workspace-context"]
+model_args = ["--model", "{model}"]
+version_args = ["--version"]
+env_remove = ["CURSOR_CLI"]
+sessions = ["~/.cursor/chats"]
+verified = false
+failures = [{ contains = "authentication required", class = "not_signed_in" }]
+install_hint = "curl https://cursor.com/install -fsS | bash"
+signin_hint = "run `cursor-agent login`"
+
+[agents.cursor-agent.output]
+format = "json"
+text = "/result"
+error = "/is_error"
+usage = "/usage"
+
+[agents.amp]
+kind = "exec"
+description = "Amp (Sourcegraph) on your Amp account"
+command = "amp"
+args = ["-x", "--stream-json", "--no-ide", "--settings-file", "{files}/settings.json"]
+model_args = ["--model", "{model}"]
+version_args = ["--version"]
+env_remove = ["AMP_THREAD_ID", "AMP_SETTINGS_FILE"]
+verified = false
+failures = [{ contains = "amp login", class = "not_signed_in" }, { contains = "out of credits", class = "rate_limited" }]
+install_hint = "npm install -g @ampcode/cli"
+signin_hint = "run `amp login`"
+
+[agents.amp.files]
+"settings.json" = '{"amp.tools.disable": ["*"]}'
+
+[agents.amp.output]
+format = "ndjson"
+event_type = "result"
+text = "/result"
+error = "/is_error"
+error_text = "/error"
+
+# ---------------------------------------------------------------- local servers
+
 [agents.ollama]
 kind = "http"
 api = "ollama"
-description = "Models served by Ollama, local or cloud; name one: ollama:<model>"
+description = "Models served by your Ollama, local or `:cloud` after `ollama signin`; name one: ollama:<model>"
 base_url = "http://localhost:11434"
 requires_model = true
 install_hint = "https://ollama.com/download, then `ollama pull <model>`"
@@ -122,26 +311,223 @@ api = "openai"
 description = "LM Studio's local server; name a model: lmstudio:<model>"
 base_url = "http://localhost:1234/v1"
 requires_model = true
+install_hint = "install LM Studio (https://lmstudio.ai), download a model, then `lms server start`"
 
 [agents.llamacpp]
 kind = "http"
 api = "openai"
-description = "llama.cpp's llama-server; name a model: llamacpp:<model>"
-base_url = "http://localhost:8080/v1"
+description = "llama.cpp's llama-server (port 9931 since v1.0; set base_url for :8080); name a model: llamacpp:<model>"
+base_url = "http://localhost:9931/v1"
 requires_model = true
+identify = [{ owned_by = "llamacpp" }, { header = "llama.cpp" }, { path = "/props" }]
+install_hint = "brew install llama.cpp, then `llama-server -hf <user>/<repo>-GGUF`"
 
-[agents.openrouter]
+[agents.mlx]
 kind = "http"
 api = "openai"
-description = "OpenRouter with an API key; name a model: openrouter:<vendor/model>"
-base_url = "https://openrouter.ai/api/v1"
-api_key_env = "OPENROUTER_API_KEY"
+description = "mlx_lm.server on Apple silicon; name a model: mlx:<hugging face repo>"
+base_url = "http://localhost:8080/v1"
 requires_model = true
+# It ignores response_format, so the schema goes in the prompt.
+native_schema = false
+identify = [{ header = "BaseHTTP" }]
+install_hint = "uv tool install mlx-lm, then `mlx_lm.server --model mlx-community/<model>`"
+
+[agents.vllm]
+kind = "http"
+api = "openai"
+description = "vLLM's OpenAI-compatible server; name a model: vllm:<model>"
+base_url = "http://localhost:8000/v1"
+requires_model = true
+verified = false
+identify = [{ owned_by = "vllm" }]
+install_hint = "uv pip install vllm (Linux with a GPU), then `vllm serve <model>`"
+
+[agents.localai]
+kind = "http"
+api = "openai"
+description = "LocalAI; name a model: localai:<model>"
+base_url = "http://localhost:8080/v1"
+requires_model = true
+verified = false
+identify = [{ path = "/.well-known/localai.json" }, { path = "/readyz" }]
+install_hint = "curl -sSL https://localai.io/install.sh | sh, then `local-ai run <model>`"
+
+[agents.jan]
+kind = "http"
+api = "openai"
+description = "Jan's local API server; name a model: jan:<model>"
+base_url = "http://localhost:1337/v1"
+requires_model = true
+verified = false
+install_hint = "install Jan (https://jan.ai), then Settings > Local API Server > Start Server"
+
+[agents.koboldcpp]
+kind = "http"
+api = "openai"
+description = "KoboldCpp; name a model: koboldcpp:<model>"
+base_url = "http://localhost:5001/v1"
+requires_model = true
+verified = false
+identify = [{ owned_by = "koboldcpp" }, { header = "KoboldCpp" }]
+install_hint = "download koboldcpp from https://github.com/LostRuins/koboldcpp/releases, then `koboldcpp --model <file.gguf>`"
+
+# ---------------------------------------------------------------- hosted APIs
+# A key is read from the environment at call time and never written anywhere.
+# A server that rejects response_format gets the schema in the prompt instead.
 
 [agents.openai-api]
 kind = "http"
 api = "openai"
-description = "OpenAI's API with an API key; name a model: openai-api:<model>"
+description = "OpenAI's API; name a model: openai-api:<model>"
 base_url = "https://api.openai.com/v1"
 api_key_env = "OPENAI_API_KEY"
 requires_model = true
+signin_hint = "create a key at https://platform.openai.com/api-keys and export OPENAI_API_KEY"
+
+[agents.anthropic-api]
+kind = "http"
+api = "anthropic"
+description = "Anthropic's Messages API (for an API key without Claude Code); name a model: anthropic-api:<model>"
+base_url = "https://api.anthropic.com"
+api_key_env = "ANTHROPIC_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key in the Claude Console (https://platform.claude.com) and export ANTHROPIC_API_KEY"
+
+[agents.gemini-api]
+kind = "http"
+api = "openai"
+description = "Google's Gemini API through its OpenAI endpoint (not the gemini CLI); name a model: gemini-api:<model>"
+base_url = "https://generativelanguage.googleapis.com/v1beta/openai"
+api_key_env = "GEMINI_API_KEY"
+requires_model = true
+verified = false
+failures = [{ contains = "resource_exhausted", class = "rate_limited" }]
+signin_hint = "create a key at https://aistudio.google.com/apikey and export GEMINI_API_KEY"
+
+[agents.openrouter]
+kind = "http"
+api = "openai"
+description = "OpenRouter, one key for many vendors; name a model: openrouter:<vendor/model>"
+base_url = "https://openrouter.ai/api/v1"
+api_key_env = "OPENROUTER_API_KEY"
+requires_model = true
+signin_hint = "create a key at https://openrouter.ai/keys and export OPENROUTER_API_KEY"
+
+[agents.xai]
+kind = "http"
+api = "openai"
+description = "xAI's API (Grok); name a model: xai:<model>"
+base_url = "https://api.x.ai/v1"
+api_key_env = "XAI_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key at https://console.x.ai and export XAI_API_KEY"
+
+[agents.deepseek]
+kind = "http"
+api = "openai"
+description = "DeepSeek's API; name a model: deepseek:<model>"
+base_url = "https://api.deepseek.com"
+api_key_env = "DEEPSEEK_API_KEY"
+requires_model = true
+verified = false
+# It offers json_object, not json_schema.
+native_schema = false
+failures = [{ contains = "insufficient balance", class = "rate_limited" }]
+signin_hint = "create a key at https://platform.deepseek.com/api_keys and export DEEPSEEK_API_KEY"
+
+[agents.mistral]
+kind = "http"
+api = "openai"
+description = "Mistral's API; name a model: mistral:<model>"
+base_url = "https://api.mistral.ai/v1"
+api_key_env = "MISTRAL_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key at https://console.mistral.ai/api-keys and export MISTRAL_API_KEY"
+
+[agents.groq]
+kind = "http"
+api = "openai"
+description = "Groq's API; name a model: groq:<model>"
+base_url = "https://api.groq.com/openai/v1"
+api_key_env = "GROQ_API_KEY"
+requires_model = true
+verified = false
+failures = [{ contains = "capacity exceeded", class = "rate_limited" }]
+signin_hint = "create a key at https://console.groq.com/keys and export GROQ_API_KEY"
+
+[agents.together]
+kind = "http"
+api = "openai"
+description = "Together AI; name a model: together:<org/model>"
+base_url = "https://api.together.ai/v1"
+api_key_env = "TOGETHER_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key at https://api.together.ai/settings/api-keys and export TOGETHER_API_KEY"
+
+[agents.fireworks]
+kind = "http"
+api = "openai"
+description = "Fireworks AI; name a model: fireworks:accounts/fireworks/models/<model>"
+base_url = "https://api.fireworks.ai/inference/v1"
+api_key_env = "FIREWORKS_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key at https://fireworks.ai/account/api-keys and export FIREWORKS_API_KEY"
+
+[agents.cerebras]
+kind = "http"
+api = "openai"
+description = "Cerebras Inference; name a model: cerebras:<model>"
+base_url = "https://api.cerebras.ai/v1"
+api_key_env = "CEREBRAS_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key at https://cloud.cerebras.ai and export CEREBRAS_API_KEY"
+
+[agents.moonshot]
+kind = "http"
+api = "openai"
+description = "Moonshot AI's Kimi API (international; set base_url to https://api.moonshot.cn/v1 for a China key); name a model: moonshot:<model>"
+base_url = "https://api.moonshot.ai/v1"
+api_key_env = "MOONSHOT_API_KEY"
+requires_model = true
+verified = false
+failures = [{ contains = "insufficient balance", class = "rate_limited" }]
+signin_hint = "create a key at https://platform.kimi.ai and export MOONSHOT_API_KEY"
+
+[agents.ollama-cloud]
+kind = "http"
+api = "ollama"
+description = "Ollama's cloud models at ollama.com, with no local Ollama; name a model: ollama-cloud:<model>"
+base_url = "https://ollama.com"
+api_key_env = "OLLAMA_API_KEY"
+requires_model = true
+verified = false
+signin_hint = "create a key at https://ollama.com/settings/keys and export OLLAMA_API_KEY"
+
+[agents.bedrock]
+kind = "http"
+api = "openai"
+description = "Amazon Bedrock's OpenAI-compatible endpoint (open-weight models such as gpt-oss; Claude is not served here); name a model: bedrock:<model>"
+base_url = "https://bedrock-mantle.{env:AWS_REGION:-us-east-1}.api.aws/v1"
+api_key_env = "AWS_BEARER_TOKEN_BEDROCK"
+requires_model = true
+verified = false
+signin_hint = "create a Bedrock API key in the AWS console (Amazon Bedrock > API keys), export AWS_BEARER_TOKEN_BEDROCK, and set AWS_REGION (default us-east-1)"
+
+[agents.vertex]
+kind = "http"
+api = "openai"
+description = "Google Vertex AI's OpenAI-compatible endpoint (Gemini and Model Garden models); name a model: vertex:google/<model>"
+base_url = "https://aiplatform.googleapis.com/v1/projects/{env:GOOGLE_CLOUD_PROJECT}/locations/global/endpoints/openapi"
+api_key_command = ["gcloud", "auth", "print-access-token"]
+list_models = false
+requires_model = true
+verified = false
+install_hint = "install the gcloud CLI: https://cloud.google.com/sdk/docs/install"
+signin_hint = "run `gcloud auth login` and export GOOGLE_CLOUD_PROJECT"

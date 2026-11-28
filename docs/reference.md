@@ -61,7 +61,7 @@ With `--json`:
 - Each run lives in `~/.local/state/cadre/runs/<id>/` (or under `CADRE_HOME`): `run.json`, `events.ndjson`, `turns/`, `result.json` and `out/`.
 - `cadre resume <id>` finishes an interrupted run without repeating finished turns.
 - `cadre rerun <id>` debates a run's question again with its context, folder and settings, changed with `--agents`, `--rounds`, `--judge`, `--length`, `--limit`, `--grounded`/`--ungrounded` or `--timeout`.
-- cadre never prompts. Agents run with no tools in an empty directory; `--grounded` lets them read the current directory, read-only.
+- cadre never prompts. Agents run with their tools off in an empty directory; `--grounded` lets them read the current directory, read-only. The exceptions, and the agents with no read-only mode, are listed in [adapters.md](adapters.md).
 - A run started by cadre cannot start cadre (`CADRE_DEPTH`).
 
 ## Configuration

@@ -1,77 +1,12 @@
 //! End-to-end runs of the binary against scripted agents: fake agents for the
 //! protocols, and shell one-liners for the exec adapter. No model, no network.
 
+mod common;
+
+use common::{events, stdout_json, Env};
 use serde_json::{json, Value};
-use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output, Stdio};
-
-struct Env {
-    dir: PathBuf,
-}
-
-impl Env {
-    fn new(name: &str) -> Env {
-        let dir = std::env::temp_dir().join(format!("cadre-it-{name}-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
-        std::fs::create_dir_all(dir.join("work")).unwrap();
-        Env { dir }
-    }
-
-    fn fixture(&self, name: &str, v: Value) -> String {
-        let p = self.dir.join(format!("{name}.json"));
-        std::fs::write(&p, v.to_string()).unwrap();
-        p.display().to_string()
-    }
-
-    fn config(&self, toml: &str) {
-        std::fs::write(self.dir.join("config.toml"), toml).unwrap();
-    }
-
-    fn cadre(&self, args: &[&str]) -> Output {
-        self.cadre_stdin(args, None)
-    }
-
-    fn cadre_stdin(&self, args: &[&str], stdin: Option<&str>) -> Output {
-        let mut c = Command::new(env!("CARGO_BIN_EXE_cadre"));
-        c.args(args)
-            .current_dir(self.dir.join("work"))
-            .env("CADRE_HOME", self.dir.join("state"))
-            .env("CADRE_CONFIG", self.dir.join("config.toml"))
-            .env("CADRE_SHUFFLE", "0")
-            .env("HOME", &self.dir)
-            .env_remove("CADRE_DEPTH")
-            .env_remove("CADRE_AGENTS")
-            .env_remove("CADRE_JUDGE")
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped());
-        let mut child = c.spawn().unwrap();
-        if let Some(s) = stdin {
-            child.stdin.take().unwrap().write_all(s.as_bytes()).unwrap();
-        } else {
-            drop(child.stdin.take());
-        }
-        child.wait_with_output().unwrap()
-    }
-}
-
-fn stdout_json(o: &Output) -> Value {
-    serde_json::from_slice(&o.stdout).unwrap_or_else(|e| {
-        panic!(
-            "stdout is not JSON ({e}):\n{}\nstderr:\n{}",
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        )
-    })
-}
-
-fn events(o: &Output) -> Vec<Value> {
-    String::from_utf8_lossy(&o.stderr)
-        .lines()
-        .filter_map(|l| serde_json::from_str(l).ok())
-        .collect()
-}
+use std::process::Command;
 
 fn position(p: &str) -> Value {
     json!({"position": p, "claims": [format!("{p} because of evidence")], "confidence": 0.7})
@@ -159,7 +94,7 @@ fn debate_names_the_winner_and_its_model() {
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 3));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 4));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
@@ -1014,4 +949,49 @@ fn skill_install_writes_once_where_each_agent_looks() {
 
     let bad = env.cadre(&["--json", "skill", "install", "--agents", "nope"]);
     assert_eq!(bad.status.code(), Some(2));
+}
+
+#[test]
+fn an_exec_agent_can_take_its_system_prompt_from_a_written_file() {
+    let env = Env::new("exec-files");
+    // Fails loudly if the system text reaches stdin, or the file is missing.
+    let script = r#"in=$(cat)
+sys=$(cat "$SYS_FILE")
+say() { printf '{"role":"assistant","content":%s}\n' "$1"; }
+case "$in" in *harness*) say '"system text leaked into the prompt"'; exit 0;; esac
+case "$sys" in *harness*) ;; *) say '"no system file"'; exit 0;; esac
+case "$in" in
+  *17*) say '"{\"answer\": \"forty-two\", \"sum\": 42}"';;
+  *MARMALADE*) say '"MARMALADE"';;
+  *) printf '{"role":"user","content":"ignored"}\n'; say '"pineapple"';;
+esac
+"#;
+    let path = env.dir.join("agent.sh");
+    std::fs::write(&path, script).unwrap();
+    env.config(&format!(
+        "[agents.filer]\nkind = \"exec\"\ncommand = \"sh\"\nargs = [\"{}\"]\nenv = {{ SYS_FILE = \"{{files}}/prompts/system.md\" }}\n\n[agents.filer.files]\n\"prompts/system.md\" = \"---\\ntools: []\\n---\\n{{system}}\\n\"\n\n[agents.filer.output]\nformat = \"ndjson\"\ntype_key = \"role\"\nevent_type = \"assistant\"\ntext = \"/content\"\n",
+        path.display()
+    ));
+    let o = env.cadre(&["--json", "agents", "test", "filer"]);
+    let v = stdout_json(&o);
+    assert_eq!(v["passed"], true, "{v}");
+    // The per-call folders are gone.
+    let leftovers = walk_names(&env.dir.join("state"));
+    assert!(
+        !leftovers.iter().any(|n| n.ends_with(".files")),
+        "{leftovers:?}"
+    );
+}
+
+fn walk_names(p: &Path) -> Vec<String> {
+    let mut out = vec![];
+    if let Ok(rd) = std::fs::read_dir(p) {
+        for e in rd.flatten() {
+            out.push(e.file_name().to_string_lossy().to_string());
+            if e.path().is_dir() {
+                out.extend(walk_names(&e.path()));
+            }
+        }
+    }
+    out
 }

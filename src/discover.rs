@@ -1,7 +1,7 @@
 //! What is on this machine: installed agents, reachable model servers, their
 //! models, recent use, and the conformance test for any one agent.
 
-use crate::agent::{Agent, AgentSpec, Api, Kind, Request};
+use crate::agent::{Agent, AgentSpec, Api, Group, Kind, Request};
 use crate::config::Config;
 use crate::schema::{int, obj, s};
 use crate::structured::{ask_structured, Structured};
@@ -17,6 +17,7 @@ use std::time::{Duration, Instant};
 pub struct Status {
     pub name: String,
     pub kind: Kind,
+    pub group: Group,
     pub description: String,
     pub installed: bool,
     pub usable: bool,
@@ -27,6 +28,8 @@ pub struct Status {
     pub recent_sessions: Option<u64>,
     pub reason: Option<String>,
     pub fix: Option<String>,
+    #[serde(skip)]
+    pub probe: Option<Probe>,
 }
 
 pub fn run_quick(path: &Path, args: &[String], timeout: Duration) -> Option<String> {
@@ -58,45 +61,51 @@ pub fn run_quick(path: &Path, args: &[String], timeout: Duration) -> Option<Stri
         .map(String::from)
 }
 
-fn http_get(url: &str, key: Option<&str>) -> Result<Value, String> {
+/// What a model list answered: the JSON and the `Server` header.
+#[derive(Clone, Debug)]
+pub struct Probe {
+    pub body: Value,
+    pub server: Option<String>,
+}
+
+fn http_get(url: &str, headers: &[(&'static str, String)]) -> Result<Probe, String> {
     let agent = ureq::AgentBuilder::new()
         .timeout(Duration::from_millis(1500))
         .build();
     let mut r = agent.get(url);
-    if let Some(k) = key {
-        r = r.set("Authorization", &format!("Bearer {k}"));
+    for (k, v) in headers {
+        r = r.set(k, v);
     }
-    r.call()
-        .map_err(|e| e.to_string())?
-        .into_json()
-        .map_err(|e| e.to_string())
+    let resp = r.call().map_err(|e| match e {
+        ureq::Error::Status(code, _) => format!("HTTP {code}"),
+        other => other.to_string(),
+    })?;
+    let server = resp.header("server").map(String::from);
+    let body = resp.into_json().map_err(|e| e.to_string())?;
+    Ok(Probe { body, server })
 }
 
-pub fn server_models(spec: &AgentSpec) -> Result<Vec<String>, String> {
-    let base = spec.base_url.as_deref().unwrap_or("").trim_end_matches('/');
-    let key = match &spec.api_key_env {
-        Some(var) => Some(std::env::var(var).map_err(|_| format!("set {var}"))?),
-        None => None,
-    };
+fn models_url(spec: &AgentSpec, base: &str) -> String {
     match spec.api.unwrap_or(Api::Openai) {
-        Api::Ollama => {
-            let v = http_get(&format!("{base}/api/tags"), None)?;
-            Ok(v["models"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| m["name"].as_str().map(String::from))
-                .collect())
-        }
-        Api::Openai => {
-            let v = http_get(&format!("{base}/models"), key.as_deref())?;
-            Ok(v["data"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .filter_map(|m| m["id"].as_str().map(String::from))
-                .collect())
-        }
+        Api::Ollama => format!("{base}/api/tags"),
+        Api::Openai => format!("{base}/models"),
+        Api::Anthropic => format!("{base}/v1/models"),
+    }
+}
+
+/// The model list. An error starting with "set " names what the user must set.
+pub fn server_probe(name: &str, spec: &AgentSpec) -> Result<Probe, String> {
+    let base = spec.base(name).map_err(|e| short_reason(&e.message))?;
+    let key = spec.key(name).map_err(|e| short_reason(&e.message))?;
+    let headers = crate::agent::auth_headers(spec.api.unwrap_or(Api::Openai), key.as_deref());
+    http_get(&models_url(spec, &base), &headers)
+}
+
+fn short_reason(msg: &str) -> String {
+    // "set VAR to use x (hint)" -> "set VAR"
+    match msg.strip_prefix("set ") {
+        Some(rest) => format!("set {}", rest.split_whitespace().next().unwrap_or("")),
+        None => msg.to_string(),
     }
 }
 
@@ -104,6 +113,7 @@ pub fn status(name: &str, spec: &AgentSpec, with_usage: bool) -> Status {
     let mut st = Status {
         name: name.to_string(),
         kind: spec.kind,
+        group: spec.group(),
         description: spec.description.clone(),
         installed: false,
         usable: false,
@@ -114,6 +124,7 @@ pub fn status(name: &str, spec: &AgentSpec, with_usage: bool) -> Status {
         recent_sessions: None,
         reason: None,
         fix: None,
+        probe: None,
     };
     match spec.kind {
         Kind::Exec => {
@@ -135,34 +146,7 @@ pub fn status(name: &str, spec: &AgentSpec, with_usage: bool) -> Status {
                 }
             }
         }
-        Kind::Http => match server_models(spec) {
-            Ok(models) => {
-                st.installed = true;
-                st.usable = !models.is_empty() || !spec.requires_model;
-                st.models = models;
-                if !st.usable {
-                    st.reason = Some("the server is up but has no models".into());
-                }
-            }
-            Err(e) => {
-                st.reason = Some(if e.starts_with("set ") {
-                    e.clone()
-                } else {
-                    format!(
-                        "not reachable at {}",
-                        spec.base_url.as_deref().unwrap_or("?")
-                    )
-                });
-                st.fix = if e.starts_with("set ") {
-                    Some(format!(
-                        "export {}",
-                        spec.api_key_env.clone().unwrap_or_default()
-                    ))
-                } else {
-                    spec.install_hint.clone()
-                };
-            }
-        },
+        Kind::Http => http_status(name, spec, &mut st),
         Kind::Fake => {
             st.installed = true;
             st.usable = true;
@@ -174,25 +158,238 @@ pub fn status(name: &str, spec: &AgentSpec, with_usage: bool) -> Status {
     st
 }
 
+fn http_status(name: &str, spec: &AgentSpec, st: &mut Status) {
+    let set_fix = |var: &str| {
+        Some(
+            spec.signin_hint
+                .clone()
+                .unwrap_or_else(|| format!("export {var}=...")),
+        )
+    };
+    // A key that comes from a command (a cloud login) is not fetched just to
+    // list agents, and some servers have no model list: both are reported
+    // usable once their prerequisites are there.
+    let from_command = spec.api_key_command.is_some()
+        && spec.api_key_env.as_ref().map_or(true, |v| {
+            std::env::var(v)
+                .map(|k| k.trim().is_empty())
+                .unwrap_or(true)
+        });
+    if from_command || spec.list_models == Some(false) {
+        if let Err(e) = spec.base(name) {
+            st.reason = Some(short_reason(&e.message));
+            st.fix = set_fix(
+                st.reason
+                    .as_deref()
+                    .unwrap_or("")
+                    .trim_start_matches("set "),
+            );
+            return;
+        }
+        if let Some(cmd) = spec.api_key_command.as_ref().filter(|_| from_command) {
+            let prog = cmd.first().cloned().unwrap_or_default();
+            if which(&prog).is_none() {
+                st.reason = Some(format!("`{prog}` is not installed"));
+                st.fix = spec.install_hint.clone().or(spec.signin_hint.clone());
+                return;
+            }
+        } else if let Err(e) = spec.key(name) {
+            st.reason = Some(short_reason(&e.message));
+            st.fix = set_fix(spec.api_key_env.as_deref().unwrap_or(""));
+            return;
+        }
+        st.installed = true;
+        st.usable = true;
+        if !spec.verified {
+            st.reason = Some(
+                "preset written from the vendor's docs; run `cadre agents test` to confirm".into(),
+            );
+        }
+        return;
+    }
+    match server_probe(name, spec) {
+        Ok(p) => {
+            st.installed = true;
+            st.models = crate::agent::model_ids(&p.body);
+            st.usable = !st.models.is_empty() || !spec.requires_model;
+            st.probe = Some(p);
+            if !st.usable {
+                st.reason = Some("the server is up but has no models".into());
+            } else if !spec.verified {
+                st.reason = Some(
+                    "preset written from the vendor's docs; run `cadre agents test` to confirm"
+                        .into(),
+                );
+            }
+        }
+        Err(e) if e.starts_with("set ") => {
+            st.fix = set_fix(e.trim_start_matches("set "));
+            st.reason = Some(e);
+        }
+        Err(e) if e.starts_with("HTTP 404") || e.starts_with("HTTP 405") => {
+            // Up, but with no model list at this path: the model has to be named.
+            st.installed = true;
+            st.usable = true;
+            st.reason = Some(format!("no model list here; name one: {name}:<model>"));
+        }
+        Err(e) if e.starts_with("HTTP 401") || e.starts_with("HTTP 403") => {
+            st.reason = Some(format!("the key was refused ({e})"));
+            st.fix = spec.signin_hint.clone();
+        }
+        Err(_) => {
+            st.reason = Some(format!(
+                "not reachable at {}",
+                spec.base(name)
+                    .unwrap_or_else(|_| spec.base_url.clone().unwrap_or_default())
+            ));
+            st.fix = spec.install_hint.clone();
+        }
+    }
+}
+
+fn origin(url: &str) -> String {
+    let rest = url.split_once("://").map(|(_, r)| r).unwrap_or(url);
+    let host = rest.split('/').next().unwrap_or("");
+    host.replace("localhost", "127.0.0.1")
+}
+
+fn matches(rule: &crate::agent::Identify, base: &str, p: &Probe) -> bool {
+    if let Some(o) = &rule.owned_by {
+        let list = p
+            .body
+            .get("data")
+            .and_then(Value::as_array)
+            .cloned()
+            .unwrap_or_default();
+        if list
+            .iter()
+            .any(|m| m.get("owned_by").and_then(Value::as_str) == Some(o.as_str()))
+        {
+            return true;
+        }
+    }
+    if let (Some(h), Some(server)) = (&rule.header, &p.server) {
+        if server.to_lowercase().contains(&h.to_lowercase()) {
+            return true;
+        }
+    }
+    if let Some(path) = &rule.path {
+        let root = base
+            .split_once("://")
+            .map_or(base.to_string(), |(scheme, r)| {
+                format!("{scheme}://{}", r.split('/').next().unwrap_or(""))
+            });
+        let agent = ureq::AgentBuilder::new()
+            .timeout(Duration::from_millis(1500))
+            .build();
+        if agent
+            .get(&format!("{root}{path}"))
+            .call()
+            .is_ok_and(|r| r.status() == 200)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+/// Local servers that share a default port (llama.cpp's old one, LocalAI and
+/// mlx_lm.server all use 8080) would each look reachable when any one of them
+/// runs. Keep the presets that recognise the server; if none does, say the port
+/// is shared rather than claim several servers.
+fn resolve_shared_ports(cfg: &Config, st: &mut [Status]) {
+    let mut by_origin: std::collections::BTreeMap<String, Vec<usize>> = Default::default();
+    for (i, s) in st.iter().enumerate() {
+        if s.installed && s.kind == Kind::Http && s.probe.is_some() {
+            let spec = &cfg.agents[&s.name];
+            if let Ok(base) = spec.base(&s.name) {
+                by_origin.entry(origin(&base)).or_default().push(i);
+            }
+        }
+    }
+    for (port, idx) in by_origin.into_iter().filter(|(_, v)| v.len() > 1) {
+        let hits: Vec<bool> = idx
+            .iter()
+            .map(|&i| {
+                let spec = &cfg.agents[&st[i].name];
+                let base = spec.base(&st[i].name).unwrap_or_default();
+                let p = st[i].probe.as_ref().expect("probed");
+                spec.identify.iter().any(|r| matches(r, &base, p))
+            })
+            .collect();
+        let names: Vec<String> = idx.iter().map(|&i| st[i].name.clone()).collect();
+        let found: Vec<String> = idx
+            .iter()
+            .zip(&hits)
+            .filter(|(_, h)| **h)
+            .map(|(&i, _)| st[i].name.clone())
+            .collect();
+        for (&i, hit) in idx.iter().zip(&hits) {
+            if found.is_empty() {
+                st[i].reason = Some(format!(
+                    "one server answers on {port} for {}; cadre cannot tell which it is",
+                    names.join(", ")
+                ));
+            } else if !hit {
+                st[i].installed = false;
+                st[i].usable = false;
+                st[i].models.clear();
+                st[i].reason = Some(format!("{port} is {}, not {}", found.join("/"), st[i].name));
+                st[i].fix = cfg.agents[&st[i].name].install_hint.clone();
+            }
+        }
+    }
+}
+
 pub fn all(cfg: &Config, with_usage: bool) -> Vec<Status> {
+    some(cfg, |_| true, with_usage)
+}
+
+/// The status of each agent that `pick` accepts, probed in parallel.
+pub fn some(cfg: &Config, pick: impl Fn(&str) -> bool, with_usage: bool) -> Vec<Status> {
     std::thread::scope(|s| {
         let hs: Vec<_> = cfg
             .agents
             .iter()
+            .filter(|(n, _)| pick(n))
             .map(|(n, spec)| s.spawn(move || status(n, spec, with_usage)))
             .collect();
-        hs.into_iter().filter_map(|h| h.join().ok()).collect()
+        let mut st: Vec<Status> = hs.into_iter().filter_map(|h| h.join().ok()).collect();
+        resolve_shared_ports(cfg, &mut st);
+        st
     })
 }
 
 /// Installed subscription agents, plus a local model when that makes fewer than two.
 pub fn auto_roster(cfg: &Config) -> Vec<String> {
-    let statuses = all(cfg, false);
+    let st = some(cfg, |n| cfg.agents[n].auto || n == "ollama", false);
+    auto_roster_from(cfg, &st)
+}
+
+/// At most this many agents debate when no roster is configured: each one
+/// adds a turn per round and time to every run.
+pub const AUTO_ROSTER_MAX: usize = 4;
+
+/// The order installed agents join the detected roster in; others follow by name.
+const AUTO_ORDER: [&str; 3] = ["claude", "codex", "agy"];
+
+/// The same, from statuses already probed.
+pub fn auto_roster_from(cfg: &Config, statuses: &[Status]) -> Vec<String> {
     let mut roster: Vec<String> = statuses
         .iter()
-        .filter(|s| s.installed && cfg.agents[&s.name].auto)
+        .filter(|s| s.installed && cfg.agents.get(&s.name).is_some_and(|a| a.auto))
         .map(|s| s.name.clone())
         .collect();
+    roster.sort_by_key(|n| {
+        (
+            AUTO_ORDER
+                .iter()
+                .position(|a| a == n)
+                .unwrap_or(AUTO_ORDER.len()),
+            n.clone(),
+        )
+    });
+    roster.truncate(AUTO_ROSTER_MAX);
     if roster.len() < 2 {
         if let Some(ollama) = statuses.iter().find(|s| s.name == "ollama" && s.usable) {
             if let Some(m) = ollama.models.iter().find(|m| !m.contains("embed")) {
@@ -349,5 +546,50 @@ pub fn test(agent: &Agent, timeout: Duration, scratch: &Path) -> TestReport {
         native_schema: agent.native_schema(),
         passed: checks.iter().all(|c| c.pass),
         checks,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn installed(name: &str) -> Status {
+        Status {
+            name: name.into(),
+            kind: Kind::Exec,
+            group: Group::Cli,
+            description: String::new(),
+            installed: true,
+            usable: true,
+            version: None,
+            models: vec![],
+            needs_model: false,
+            verified_preset: true,
+            recent_sessions: None,
+            reason: None,
+            fix: None,
+            probe: None,
+        }
+    }
+
+    #[test]
+    fn the_detected_roster_is_capped_and_ordered() {
+        // Built-in presets only, not this machine's config.
+        std::env::set_var("CADRE_CONFIG", "/nonexistent/cadre-test-config.toml");
+        let mut cfg = Config::load().unwrap();
+        let names = ["zeta", "claude", "alpha", "agy", "codex", "beta"];
+        for n in names {
+            let spec: AgentSpec =
+                toml::from_str("kind = \"exec\"\ncommand = \"x\"\nauto = true").unwrap();
+            cfg.agents.insert(n.into(), spec);
+        }
+        let st: Vec<Status> = names.iter().map(|n| installed(n)).collect();
+        assert_eq!(
+            auto_roster_from(&cfg, &st),
+            ["claude", "codex", "agy", "alpha"]
+        );
+        // Installed but not marked auto: not in the roster.
+        let st = vec![installed("copilot"), installed("claude")];
+        assert_eq!(auto_roster_from(&cfg, &st), ["claude"]);
     }
 }

@@ -25,9 +25,11 @@ Contract (with --json):
   `cadre show <id|last> [--length full]` re-prints a result and its report, with no new calls;
   `cadre resume <id>` finishes an interrupted run; `cadre rerun <id> [--agents ..] [--rounds N]
   [--judge ..]` debates a run's question again with its settings unless changed.
-Agents: `cadre agents` lists what is installed; `cadre agents use a b c` sets the roster;
-`cadre agents test <agent>` checks one; any CLI or OpenAI-compatible server can be added as
-an [agents.<name>] table in ~/.config/cadre/config.toml (`cadre init` writes a starter).
+Agents: `cadre agents` lists what is usable (`--all`: every preset, as agent CLIs, local model
+servers and hosted APIs that read a key from the environment); `cadre agents use a b c` sets the
+roster; `cadre agents test <agent>` checks one; `cadre doctor` says how to fix the rest. Any CLI,
+or an OpenAI, Ollama or Anthropic-format server, is an [agents.<name>] table in
+~/.config/cadre/config.toml (`cadre init` writes a starter).
 Runs take minutes: every agent answers each phase in parallel. Never call cadre from inside a
 turn cadre started (CADRE_DEPTH guards this).
 ";

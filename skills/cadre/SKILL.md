@@ -1,6 +1,6 @@
 ---
 name: cadre
-description: Convene the other AI agents on this machine (Claude Code, Codex, Antigravity/Gemini, opencode, Ollama and others) to debate a question and return a decision with the arguments for it and the counterarguments against it, or to collaborate on a one-pager, a mock UI or a beads epic. Use when a decision would benefit from independent second opinions from other models, or when the user asks to debate something, get other models' views, or have the agents collaborate.
+description: Convene the other AI agents on this machine (Claude Code, Codex, Antigravity, opencode, Copilot, Qwen Code, Kimi, local model servers such as Ollama, and hosted APIs) to debate a question and return a decision with the arguments for it and the counterarguments against it, or to collaborate on a one-pager, a mock UI or a beads epic. Use when a decision would benefit from independent second opinions from other models, or when the user asks to debate something, get other models' views, or have the agents collaborate.
 ---
 
 # cadre

@@ -43,6 +43,23 @@ pub enum Kind {
 pub enum Api {
     Ollama,
     Openai,
+    Anthropic,
+}
+
+/// The Messages API version cadre writes requests for.
+pub const ANTHROPIC_VERSION: &str = "2026-10-21";
+
+/// One way to recognise a server, for presets that share a default port.
+/// Any one rule that matches is enough.
+#[derive(Deserialize, Serialize, Clone, Debug, Default)]
+#[serde(deny_unknown_fields)]
+pub struct Identify {
+    /// `owned_by` of a model in the model list.
+    pub owned_by: Option<String>,
+    /// Text in the `Server` response header.
+    pub header: Option<String>,
+    /// A path on the same host that answers 200 only on this server.
+    pub path: Option<String>,
 }
 
 #[derive(Deserialize, Serialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -70,6 +87,8 @@ pub struct OutputSpec {
     pub model: Option<String>,
     pub usage: Option<String>,
     pub event_type: Option<String>,
+    /// The field `event_type` and `error_event_type` are matched against (default `type`).
+    pub type_key: Option<String>,
     pub error_event_type: Option<String>,
     pub error_text: Option<String>,
 }
@@ -127,11 +146,25 @@ pub struct AgentSpec {
     pub env_remove: Vec<String>,
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// Files written for each call into a fresh folder, `{files}` in args and
+    /// env: a path relative to it, then its text (which may use `{system}`).
+    /// For CLIs that take their system prompt or tool settings only from a file.
+    #[serde(default)]
+    pub files: BTreeMap<String, String>,
     #[serde(default)]
     pub failures: Vec<FailureRule>,
     pub api: Option<Api>,
     pub base_url: Option<String>,
     pub api_key_env: Option<String>,
+    /// A command whose output is the key, for short-lived tokens
+    /// (`["gcloud", "auth", "print-access-token"]`). Never logged.
+    pub api_key_command: Option<Vec<String>>,
+    /// The reply budget sent with each request (the Anthropic API requires one).
+    pub max_tokens: Option<u64>,
+    /// False when the server has no model list to probe.
+    pub list_models: Option<bool>,
+    #[serde(default)]
+    pub identify: Vec<Identify>,
     pub native_schema: Option<bool>,
     pub model: Option<String>,
     pub model_detect: Option<ModelDetect>,
@@ -154,6 +187,205 @@ pub struct AgentSpec {
 
 fn yes() -> bool {
     true
+}
+
+/// How a user gets an agent working: install a CLI, run a server, or hold a key.
+#[derive(Serialize, Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+#[serde(rename_all = "lowercase")]
+pub enum Group {
+    Cli,
+    Local,
+    Hosted,
+    Test,
+}
+
+impl Group {
+    pub fn title(self) -> &'static str {
+        match self {
+            Group::Cli => "Agent CLIs (your subscription)",
+            Group::Local => "Local model servers",
+            Group::Hosted => "Hosted APIs (need a key)",
+            Group::Test => "Scripted agents",
+        }
+    }
+}
+
+impl AgentSpec {
+    pub fn group(&self) -> Group {
+        match self.kind {
+            Kind::Exec => Group::Cli,
+            Kind::Fake => Group::Test,
+            Kind::Http => {
+                let remote = self
+                    .base_url
+                    .as_deref()
+                    .is_some_and(|u| u.starts_with("https://"));
+                if self.api_key_env.is_some() || self.api_key_command.is_some() || remote {
+                    Group::Hosted
+                } else {
+                    Group::Local
+                }
+            }
+        }
+    }
+}
+
+/// Replaces `{env:VAR}` and `{env:VAR:-default}` in `s`. An unset variable
+/// with no default is an error naming it.
+pub fn expand_env(s: &str) -> Result<String, String> {
+    let mut out = String::new();
+    let mut rest = s;
+    while let Some(i) = rest.find("{env:") {
+        out.push_str(&rest[..i]);
+        let after = &rest[i + 5..];
+        let j = after
+            .find('}')
+            .ok_or_else(|| format!("unclosed {{env:...}} in {s}"))?;
+        let inner = &after[..j];
+        let (var, default) = match inner.split_once(":-") {
+            Some((v, d)) => (v, Some(d)),
+            None => (inner, None),
+        };
+        match std::env::var(var).ok().filter(|v| !v.is_empty()) {
+            Some(v) => out.push_str(&v),
+            None => match default {
+                Some(d) => out.push_str(d),
+                None => return Err(format!("set {var}")),
+            },
+        }
+        rest = &after[j + 1..];
+    }
+    out.push_str(rest);
+    Ok(out)
+}
+
+impl AgentSpec {
+    /// `base_url` with its placeholders filled and no trailing slash.
+    pub fn base(&self, name: &str) -> Result<String, AgentError> {
+        let raw = self.base_url.as_deref().ok_or_else(|| {
+            AgentError::new(ErrorClass::Failed, format!("agent {name} has no base_url"))
+        })?;
+        let b = expand_env(raw)
+            .map_err(|e| AgentError::new(ErrorClass::NotSignedIn, format!("{e} to use {name}")))?;
+        Ok(b.trim_end_matches('/').to_string())
+    }
+
+    /// The key from `api_key_env`, else from `api_key_command`; None when neither is set.
+    pub fn key(&self, name: &str) -> Result<Option<String>, AgentError> {
+        if let Some(var) = &self.api_key_env {
+            if let Some(k) = std::env::var(var).ok().filter(|k| !k.trim().is_empty()) {
+                return Ok(Some(k.trim().to_string()));
+            }
+            if self.api_key_command.is_none() {
+                return Err(AgentError::new(
+                    ErrorClass::NotSignedIn,
+                    format!(
+                        "set {var} to use {name}{}",
+                        self.signin_hint
+                            .as_ref()
+                            .map(|h| format!(" ({h})"))
+                            .unwrap_or_default()
+                    ),
+                ));
+            }
+        }
+        match &self.api_key_command {
+            Some(cmd) => command_key(name, cmd, self.signin_hint.as_deref()).map(Some),
+            None => Ok(None),
+        }
+    }
+}
+
+/// Keys from commands, kept for this process: (key, when it was fetched).
+type KeyCache = HashMap<Vec<String>, (String, Instant)>;
+static COMMAND_KEYS: Mutex<Option<KeyCache>> = Mutex::new(None);
+
+/// Tokens from such commands typically live an hour; fetch again well before that.
+const COMMAND_KEY_TTL: Duration = Duration::from_secs(40 * 60);
+
+fn command_key(name: &str, cmd: &[String], hint: Option<&str>) -> Result<String, AgentError> {
+    let fail = |why: String| {
+        AgentError::new(
+            ErrorClass::NotSignedIn,
+            format!(
+                "`{}` did not give a key for {name}: {why}{}",
+                cmd.join(" "),
+                hint.map(|h| format!(" ({h})")).unwrap_or_default()
+            ),
+        )
+    };
+    {
+        let guard = COMMAND_KEYS.lock().unwrap();
+        if let Some((k, at)) = guard.as_ref().and_then(|m| m.get(cmd)) {
+            if at.elapsed() < COMMAND_KEY_TTL {
+                return Ok(k.clone());
+            }
+        }
+    }
+    let (prog, args) = cmd
+        .split_first()
+        .ok_or_else(|| fail("the command is empty".into()))?;
+    let path = which(prog).ok_or_else(|| fail(format!("`{prog}` is not on PATH")))?;
+    let out = Command::new(path)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| fail(e.to_string()))?;
+    let key = String::from_utf8_lossy(&out.stdout).trim().to_string();
+    if !out.status.success() || key.is_empty() {
+        // stderr only: stdout may hold part of a token.
+        let why = String::from_utf8_lossy(&out.stderr).trim().to_string();
+        return Err(fail(if why.is_empty() {
+            format!("exited with {}", out.status)
+        } else {
+            tail(&why, 300)
+        }));
+    }
+    COMMAND_KEYS
+        .lock()
+        .unwrap()
+        .get_or_insert_with(HashMap::new)
+        .insert(cmd.to_vec(), (key.clone(), Instant::now()));
+    Ok(key)
+}
+
+/// Model names from a model list: `data[].id` (OpenAI, Anthropic), `models[].name`
+/// (Ollama, Fireworks) or a bare array (Together).
+pub fn model_ids(v: &Value) -> Vec<String> {
+    let list = v
+        .get("data")
+        .or_else(|| v.get("models"))
+        .unwrap_or(v)
+        .as_array()
+        .cloned()
+        .unwrap_or_default();
+    list.iter()
+        .filter_map(|m| {
+            m.as_str()
+                .or_else(|| m.get("id").and_then(Value::as_str))
+                .or_else(|| m.get("name").and_then(Value::as_str))
+        })
+        .map(|id| id.strip_prefix("models/").unwrap_or(id).to_string())
+        .collect()
+}
+
+/// The headers that carry a key in each API format.
+pub fn auth_headers(api: Api, key: Option<&str>) -> Vec<(&'static str, String)> {
+    let mut h = Vec::new();
+    match api {
+        Api::Anthropic => {
+            h.push(("anthropic-version", ANTHROPIC_VERSION.to_string()));
+            if let Some(k) = key {
+                h.push(("x-api-key", k.to_string()));
+            }
+        }
+        Api::Openai | Api::Ollama => {
+            if let Some(k) = key {
+                h.push(("Authorization", format!("Bearer {k}")));
+            }
+        }
+    }
+    h
 }
 
 #[derive(Clone, Debug)]
@@ -327,8 +559,14 @@ fn failure_message(stdout: &str, stderr: &str) -> String {
             }
         }
         if v.get("is_error") == Some(&Value::Bool(true)) {
-            if let Some(s) = v.get("result").and_then(Value::as_str) {
-                return s.to_string();
+            for p in ["/error/message", "/error", "/result"] {
+                if let Some(s) = v
+                    .pointer(p)
+                    .and_then(Value::as_str)
+                    .filter(|s| !s.is_empty())
+                {
+                    return s.to_string();
+                }
             }
         }
     }
@@ -337,6 +575,20 @@ fn failure_message(stdout: &str, stderr: &str) -> String {
         return tail(e, 600);
     }
     tail(stdout.trim(), 600)
+}
+
+struct Cleanup(Vec<std::path::PathBuf>);
+
+impl Drop for Cleanup {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            if p.is_dir() {
+                let _ = std::fs::remove_dir_all(p);
+            } else {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
 }
 
 fn kill_group(pid: u32) {
@@ -367,7 +619,8 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
     })?;
 
     let native = req.schema.is_some() && !spec.schema_args.is_empty() && !req.schema_in_prompt;
-    let system_native = !spec.system_args.is_empty();
+    let system_native =
+        !spec.system_args.is_empty() || spec.files.values().any(|t| t.contains("{system}"));
     let mut prompt = String::new();
     if !system_native && !req.system.is_empty() {
         prompt.push_str(req.system);
@@ -381,6 +634,13 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
     let id = hex(8);
     let schema_file = req.scratch.join(format!("{id}.schema.json"));
     let output_file = req.scratch.join(format!("{id}.out"));
+    let files_dir = req.scratch.join(format!("{id}.files"));
+    // Whatever way this call ends, its files go.
+    let _cleanup = Cleanup(vec![
+        schema_file.clone(),
+        output_file.clone(),
+        files_dir.clone(),
+    ]);
     let schema_text = req
         .schema
         .map(|s| serde_json::to_string(s).unwrap_or_default())
@@ -394,7 +654,8 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
     let schema_path = schema_file.to_string_lossy().to_string();
     let output_path = output_file.to_string_lossy().to_string();
     let cwd = req.cwd.to_string_lossy().to_string();
-    let vars: [(&str, &str); 7] = [
+    let files_path = files_dir.to_string_lossy().to_string();
+    let vars: [(&str, &str); 8] = [
         ("prompt", &prompt),
         ("system", req.system),
         ("schema", &schema_text),
@@ -402,7 +663,21 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
         ("output_file", &output_path),
         ("model", &model),
         ("cwd", &cwd),
+        ("files", &files_path),
     ];
+    for (rel, text) in &spec.files {
+        let path = files_dir.join(rel);
+        let written = path
+            .parent()
+            .map_or(Ok(()), std::fs::create_dir_all)
+            .and_then(|_| std::fs::write(&path, crate::util::subst(text, &vars)));
+        if let Err(e) = written {
+            return Err(AgentError::new(
+                ErrorClass::Failed,
+                format!("writing {}: {e}", path.display()),
+            ));
+        }
+    }
 
     let mut extra: Vec<&String> = Vec::new();
     if agent.model.is_some() {
@@ -453,7 +728,7 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
         c.env_remove(k);
     }
     for (k, v) in &spec.env {
-        c.env(k, v);
+        c.env(k, crate::util::subst(v, &vars));
     }
     c.env("CADRE_DEPTH", "1");
     {
@@ -522,8 +797,6 @@ fn ask_exec(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
     } else {
         None
     };
-    let _ = std::fs::remove_file(&schema_file);
-    let _ = std::fs::remove_file(&output_file);
 
     if !status.success() {
         let msg = failure_message(&stdout, &stderr);
@@ -609,11 +882,12 @@ fn parse_output(
         }
         OutFormat::Ndjson => {
             let mut text = String::new();
+            let key = o.type_key.as_deref().unwrap_or("type");
             for line in stdout.lines() {
                 let Ok(v) = serde_json::from_str::<Value>(line.trim()) else {
                     continue;
                 };
-                let ty = v.get("type").and_then(Value::as_str).unwrap_or("");
+                let ty = v.get(key).and_then(Value::as_str).unwrap_or("");
                 if o.error_event_type.as_deref() == Some(ty) {
                     let msg = o
                         .error_text
@@ -628,6 +902,31 @@ fn parse_output(
                     ));
                 }
                 if o.event_type.as_deref() == Some(ty) {
+                    // A result event may carry its own failure flag (`error`),
+                    // with the reason at `error_text`.
+                    if let Some(e) = o.error.as_ref().and_then(|p| v.pointer(p)) {
+                        if truthy(e) {
+                            let msg = o
+                                .error_text
+                                .as_ref()
+                                .and_then(|p| v.pointer(p))
+                                .map(|m| {
+                                    m.as_str()
+                                        .map(String::from)
+                                        .or_else(|| {
+                                            m.pointer("/message")
+                                                .and_then(Value::as_str)
+                                                .map(String::from)
+                                        })
+                                        .unwrap_or_else(|| m.to_string())
+                                })
+                                .unwrap_or_else(|| v.to_string());
+                            return Err(AgentError::new(
+                                classify(spec, &msg, ErrorClass::Failed),
+                                msg,
+                            ));
+                        }
+                    }
                     if let Some(t) = o
                         .text
                         .as_ref()
@@ -636,13 +935,24 @@ fn parse_output(
                     {
                         text.push_str(t);
                     }
+                    if let Some(x) = o
+                        .value
+                        .as_ref()
+                        .and_then(|p| v.pointer(p))
+                        .filter(|x| !x.is_null())
+                    {
+                        reply.value = Some(x.clone());
+                    }
+                    if let Some(u) = o.usage.as_ref().and_then(|p| v.pointer(p)) {
+                        reply.usage = Some(u.clone());
+                    }
                 }
                 if let Some(m) = o.model.as_ref().and_then(|p| model_at(&v, p)) {
                     reply.model = Some(m);
                 }
             }
             reply.text = text.trim().to_string();
-            if native {
+            if native && reply.value.is_none() {
                 reply.value = extract_json(&reply.text);
             }
         }
@@ -654,30 +964,32 @@ fn parse_output(
 }
 
 fn ask_http(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
-    let spec = &agent.spec;
-    let base = spec.base_url.clone().ok_or_else(|| {
-        AgentError::new(
-            ErrorClass::Failed,
-            format!("agent {} has no base_url", agent.name),
-        )
-    })?;
-    let base = base.trim_end_matches('/');
-    let model = agent.model.clone().ok_or_else(|| {
-        AgentError::new(
-            ErrorClass::Failed,
-            format!("{0} needs a model: use {0}:<model>", agent.name),
-        )
-    })?;
-    let key = match &spec.api_key_env {
-        Some(var) => Some(std::env::var(var).map_err(|_| {
-            AgentError::new(
-                ErrorClass::NotSignedIn,
-                format!("set {var} to use {}", agent.name),
-            )
-        })?),
-        None => None,
-    };
     let native = req.schema.is_some() && agent.native_schema() && !req.schema_in_prompt;
+    match http_once(agent, req, native) {
+        // A server or model that rejects the schema option still answers with
+        // the schema stated in the prompt.
+        Err((_, Some(400))) if native => http_once(agent, req, false).map_err(|(e, _)| e),
+        r => r.map_err(|(e, _)| e),
+    }
+}
+
+fn http_once(
+    agent: &Agent,
+    req: &Request,
+    native: bool,
+) -> Result<Reply, (AgentError, Option<u16>)> {
+    let spec = &agent.spec;
+    let base = spec.base(&agent.name).map_err(|e| (e, None))?;
+    let model = agent.model.clone().ok_or_else(|| {
+        (
+            AgentError::new(
+                ErrorClass::Failed,
+                format!("{0} needs a model: use {0}:<model>", agent.name),
+            ),
+            None,
+        )
+    })?;
+    let key = spec.key(&agent.name).map_err(|e| (e, None))?;
     let mut user = req.prompt.to_string();
     if let (Some(schema), false) = (req.schema, native) {
         user = with_schema_instructions(&user, schema);
@@ -687,41 +999,73 @@ fn ask_http(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
         {"role": "user", "content": user}
     ]);
     let api = spec.api.unwrap_or(Api::Openai);
+    let schema = req.schema.filter(|_| native);
     let (url, body) = match api {
         Api::Ollama => {
             let mut b = json!({"model": model, "stream": false, "messages": messages});
-            if let (true, Some(s)) = (native, req.schema) {
+            if let Some(s) = schema {
                 b["format"] = s.clone();
+            }
+            if let Some(n) = spec.max_tokens {
+                b["options"] = json!({"num_predict": n});
             }
             (format!("{base}/api/chat"), b)
         }
         Api::Openai => {
             let mut b = json!({"model": model, "messages": messages});
-            if let (true, Some(s)) = (native, req.schema) {
+            if let Some(s) = schema {
                 b["response_format"] = json!({
                     "type": "json_schema",
                     "json_schema": {"name": "reply", "strict": true, "schema": s}
                 });
             }
+            if let Some(n) = spec.max_tokens {
+                b["max_tokens"] = json!(n);
+            }
             (format!("{base}/chat/completions"), b)
+        }
+        Api::Anthropic => {
+            let mut b = json!({
+                "model": model,
+                "max_tokens": spec.max_tokens.unwrap_or(16000),
+                "messages": [{"role": "user", "content": user}]
+            });
+            if !req.system.is_empty() {
+                b["system"] = json!(req.system);
+            }
+            if let Some(s) = schema {
+                b["output_config"] = json!({"format": {"type": "json_schema", "schema": s}});
+            }
+            (format!("{base}/v1/messages"), b)
         }
     };
     let http = ureq::AgentBuilder::new().timeout(req.timeout).build();
     let mut r = http.post(&url);
-    if let Some(k) = &key {
-        r = r.set("Authorization", &format!("Bearer {k}"));
+    for (k, v) in auth_headers(api, key.as_deref()) {
+        r = r.set(k, &v);
     }
     let resp = match r.send_json(body) {
         Ok(x) => x,
         Err(ureq::Error::Status(code, resp)) => {
             let body = resp.into_string().unwrap_or_default();
-            let msg = format!("HTTP {code} from {url}: {}", tail(body.trim(), 400));
+            let detail = serde_json::from_str::<Value>(&body)
+                .ok()
+                .and_then(|v| {
+                    v.pointer("/error/message")
+                        .or_else(|| v.get("error"))
+                        .or_else(|| v.get("message"))
+                        .and_then(Value::as_str)
+                        .map(String::from)
+                })
+                .unwrap_or_else(|| body.trim().to_string());
+            let msg = format!("HTTP {code} from {url}: {}", tail(&detail, 400));
             let class = match code {
-                429 => ErrorClass::RateLimited,
+                // 529 is the Anthropic API's "overloaded".
+                429 | 529 => ErrorClass::RateLimited,
                 401 | 403 => ErrorClass::NotSignedIn,
                 _ => classify(spec, &msg, ErrorClass::Failed),
             };
-            return Err(AgentError::new(class, msg));
+            return Err((AgentError::new(class, msg), Some(code)));
         }
         Err(ureq::Error::Transport(t)) => {
             let msg = t.to_string();
@@ -732,12 +1076,15 @@ fn ask_http(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
                 _ if msg.contains("timed out") => ErrorClass::Timeout,
                 _ => ErrorClass::Failed,
             };
-            return Err(AgentError::new(class, format!("{url}: {msg}")));
+            return Err((AgentError::new(class, format!("{url}: {msg}")), None));
         }
     };
-    let v: Value = resp
-        .into_json()
-        .map_err(|e| AgentError::new(ErrorClass::BadOutput, format!("{url}: {e}")))?;
+    let v: Value = resp.into_json().map_err(|e| {
+        (
+            AgentError::new(ErrorClass::BadOutput, format!("{url}: {e}")),
+            None,
+        )
+    })?;
     let (text, model_out, usage) = match api {
         Api::Ollama => (
             v.pointer("/message/content")
@@ -765,11 +1112,39 @@ fn ask_http(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
             v.get("model").and_then(Value::as_str).map(String::from),
             v.get("usage").cloned(),
         ),
+        Api::Anthropic => {
+            if v.get("stop_reason").and_then(Value::as_str) == Some("refusal") {
+                return Err((
+                    AgentError::new(
+                        ErrorClass::Failed,
+                        format!("{model} declined to answer (stop_reason: refusal)"),
+                    ),
+                    None,
+                ));
+            }
+            (
+                v.get("content")
+                    .and_then(Value::as_array)
+                    .into_iter()
+                    .flatten()
+                    .filter(|b| b.get("type").and_then(Value::as_str) == Some("text"))
+                    .filter_map(|b| b.get("text").and_then(Value::as_str))
+                    .collect::<Vec<_>>()
+                    .join(""),
+                v.get("model").and_then(Value::as_str).map(String::from),
+                v.get("usage").map(|u| {
+                    json!({
+                        "input_tokens": u.get("input_tokens"),
+                        "output_tokens": u.get("output_tokens")
+                    })
+                }),
+            )
+        }
     };
     if text.trim().is_empty() {
-        return Err(AgentError::new(
-            ErrorClass::BadOutput,
-            format!("empty reply from {url}"),
+        return Err((
+            AgentError::new(ErrorClass::BadOutput, format!("empty reply from {url}")),
+            None,
         ));
     }
     Ok(Reply {
@@ -854,4 +1229,72 @@ fn ask_fake(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
         usage: None,
         duration_ms: 0,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn env_placeholders_expand_or_name_the_missing_variable() {
+        std::env::set_var("CADRE_T_REGION", "eu-west-1");
+        std::env::remove_var("CADRE_T_UNSET");
+        assert_eq!(
+            expand_env("https://x.{env:CADRE_T_REGION}.aws/v1").unwrap(),
+            "https://x.eu-west-1.aws/v1"
+        );
+        assert_eq!(
+            expand_env("https://x.{env:CADRE_T_UNSET:-us-east-1}.aws").unwrap(),
+            "https://x.us-east-1.aws"
+        );
+        assert_eq!(
+            expand_env("p/{env:CADRE_T_UNSET}/q").unwrap_err(),
+            "set CADRE_T_UNSET"
+        );
+        assert_eq!(expand_env("no placeholders").unwrap(), "no placeholders");
+        assert!(expand_env("{env:OPEN").is_err());
+    }
+
+    fn http_spec(extra: &str) -> AgentSpec {
+        toml::from_str(&format!(
+            "kind = \"http\"\napi = \"openai\"\nbase_url = \"http://x\"\n{extra}"
+        ))
+        .unwrap()
+    }
+
+    #[test]
+    fn a_key_comes_from_the_environment_then_a_command() {
+        std::env::remove_var("CADRE_T_KEY");
+        let spec = http_spec("api_key_env = \"CADRE_T_KEY\"\nsignin_hint = \"get one\"");
+        let e = spec.key("x").unwrap_err();
+        assert_eq!(e.class, ErrorClass::NotSignedIn);
+        assert_eq!(e.message, "set CADRE_T_KEY to use x (get one)");
+
+        let spec = http_spec("api_key_command = [\"sh\", \"-c\", \"printf ' tok-1 \\\\n'\"]");
+        assert_eq!(spec.key("x").unwrap().as_deref(), Some("tok-1"));
+
+        let spec = http_spec(
+            "api_key_command = [\"sh\", \"-c\", \"echo $((6*7))-secret; echo 'not logged in' >&2; exit 1\"]",
+        );
+        let e = spec.key("x").unwrap_err();
+        assert_eq!(e.class, ErrorClass::NotSignedIn);
+        assert!(e.message.contains("not logged in"), "{}", e.message);
+        assert!(!e.message.contains("42-secret"));
+
+        let spec = http_spec("api_key_command = [\"cadre-no-such-command\"]");
+        assert!(spec.key("x").unwrap_err().message.contains("not on PATH"));
+    }
+
+    #[test]
+    fn model_lists_in_every_shape() {
+        let ids = |v: Value| model_ids(&v);
+        assert_eq!(ids(json!({"data": [{"id": "a"}, {"id": "b"}]})), ["a", "b"]);
+        assert_eq!(ids(json!({"models": [{"name": "qwen3:8b"}]})), ["qwen3:8b"]);
+        assert_eq!(ids(json!([{"id": "t/m"}])), ["t/m"]);
+        assert_eq!(
+            ids(json!({"data": [{"id": "models/gemini-x"}]})),
+            ["gemini-x"]
+        );
+        assert!(ids(json!({"error": "x"})).is_empty());
+    }
 }

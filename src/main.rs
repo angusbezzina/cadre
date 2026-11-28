@@ -48,6 +48,9 @@ enum Cmd {
         after_help = "Examples:\n  cadre agents\n  cadre agents use claude codex ollama:glm-4.7-flash\n  cadre agents judge panel\n  cadre agents test codex\n  cadre agents rank"
     )]
     Agents {
+        /// List every built-in preset, not only the ones usable or configured here
+        #[arg(long)]
+        all: bool,
         #[command(subcommand)]
         sub: Option<AgentsCmd>,
     },
@@ -119,7 +122,11 @@ enum Cmd {
         force: bool,
     },
     /// Explain every agent that is not usable, and the fix
-    Doctor,
+    Doctor {
+        /// Give the fix for every built-in preset, not only those configured or installed
+        #[arg(long)]
+        all: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -299,8 +306,8 @@ fn print(v: &Value, json: bool, human: impl FnOnce()) {
 
 fn run(cmd: Cmd, json: bool) -> Result<i32> {
     match cmd {
-        Cmd::Agents { sub } => cmd_agents(sub, json),
-        Cmd::Doctor => cmd_doctor(json),
+        Cmd::Agents { all, sub } => cmd_agents(sub, all, json),
+        Cmd::Doctor { all } => cmd_doctor(all, json),
         Cmd::Debate(a) => cmd_debate(a, json),
         Cmd::Collab(a) => cmd_collab(a, json),
         Cmd::Apply { run, yes } => {
@@ -860,16 +867,26 @@ fn cmd_runs(limit: usize, json: bool) -> Result<i32> {
     Ok(0)
 }
 
-fn cmd_agents(sub: Option<AgentsCmd>, json: bool) -> Result<i32> {
+/// Agents worth showing without `--all`: usable here, in the roster, or set up in a config file.
+fn relevant(cfg: &Config, roster: &[String], s: &discover::Status) -> bool {
+    s.usable
+        || s.installed
+        || cfg.user_defined.contains(&s.name)
+        || roster
+            .iter()
+            .any(|r| r.split(':').next() == Some(s.name.as_str()))
+}
+
+fn cmd_agents(sub: Option<AgentsCmd>, all: bool, json: bool) -> Result<i32> {
     let cfg = Config::load()?;
     match sub {
         None => {
             let mut st = discover::all(&cfg, true);
-            st.sort_by_key(|s| (!s.usable, s.name.clone()));
+            st.sort_by_key(|s| (s.group, !s.usable, s.name.clone()));
             let roster = cfg
                 .roster
                 .clone()
-                .unwrap_or_else(|| discover::auto_roster(&cfg));
+                .unwrap_or_else(|| discover::auto_roster_from(&cfg, &st));
             let (judge, source) = if roster.is_empty() {
                 (String::new(), String::new())
             } else {
@@ -881,32 +898,61 @@ fn cmd_agents(sub: Option<AgentsCmd>, json: bool) -> Result<i32> {
                 "judge": judge, "judge_source": source, "config": cfg.user_path,
             });
             print(&v, json, || {
-                for s in &st {
+                let shown: Vec<&discover::Status> = st
+                    .iter()
+                    .filter(|s| all || relevant(&cfg, &roster, s))
+                    .collect();
+                let width = shown.iter().map(|s| s.name.len()).max().unwrap_or(8).max(8);
+                let mut group = None;
+                for s in &shown {
+                    if group != Some(s.group) {
+                        if group.is_some() {
+                            println!();
+                        }
+                        println!("{}", s.group.title());
+                        group = Some(s.group);
+                    }
                     let mark = if s.usable { "✓" } else { "·" };
                     let mut line = format!(
-                        "{mark} {:<11} {}",
+                        "  {mark} {:<width$} {}",
                         s.name,
                         s.version.clone().unwrap_or_default()
                     );
                     if let Some(n) = s.recent_sessions {
                         line.push_str(&format!("  ({n} sessions in 30 days)"));
                     }
-                    println!("{line}");
+                    if !s.verified_preset {
+                        line.push_str("  [unverified preset]");
+                    }
+                    println!("{}", line.trim_end());
+                    let pad = " ".repeat(width + 5);
+                    if all && !s.description.is_empty() && !s.usable {
+                        println!("{pad}{}", s.description);
+                    }
                     if !s.models.is_empty() {
-                        println!("    models: {}", s.models.join(", "));
+                        println!("{pad}models: {}", s.models.join(", "));
                     }
                     if s.usable && s.needs_model {
-                        println!("    use as {}:<model>", s.name);
+                        println!("{pad}use as {}:<model>", s.name);
                     }
                     if let Some(r) = &s.reason {
                         println!(
-                            "    {r}{}",
+                            "{pad}{r}{}",
                             s.fix
                                 .as_ref()
                                 .map(|f| format!(" — {f}"))
                                 .unwrap_or_default()
                         );
                     }
+                }
+                let hidden = st.len() - shown.len();
+                if hidden > 0 {
+                    if shown.is_empty() {
+                        println!("No agent is usable here yet.");
+                    }
+                    println!(
+                        "\n{hidden} more built in and not set up here: `cadre agents --all` lists them, `cadre doctor --all` says how to set each up."
+                    );
                 }
                 println!(
                     "\nRoster ({}): {}",
@@ -1012,9 +1058,10 @@ fn cmd_agents(sub: Option<AgentsCmd>, json: bool) -> Result<i32> {
     }
 }
 
-fn cmd_doctor(json: bool) -> Result<i32> {
+fn cmd_doctor(all: bool, json: bool) -> Result<i32> {
     let cfg = Config::load()?;
-    let st = discover::all(&cfg, false);
+    let mut st = discover::all(&cfg, false);
+    st.sort_by_key(|s| (s.group, s.name.clone()));
     let problems: Vec<&discover::Status> = st
         .iter()
         .filter(|s| !s.usable || !s.verified_preset)
@@ -1022,18 +1069,31 @@ fn cmd_doctor(json: bool) -> Result<i32> {
     let roster = cfg
         .roster
         .clone()
-        .unwrap_or_else(|| discover::auto_roster(&cfg));
+        .unwrap_or_else(|| discover::auto_roster_from(&cfg, &st));
     let v = json!({"schemaVersion": store::SCHEMA_VERSION, "usable": st.iter().filter(|s| s.usable).map(|s| &s.name).collect::<Vec<_>>(), "problems": problems, "roster": roster});
     print(&v, json, || {
+        let usable: Vec<&str> = st
+            .iter()
+            .filter(|s| s.usable)
+            .map(|s| s.name.as_str())
+            .collect();
         println!(
             "Usable: {}",
-            st.iter()
-                .filter(|s| s.usable)
-                .map(|s| s.name.as_str())
-                .collect::<Vec<_>>()
-                .join(", ")
+            if usable.is_empty() {
+                "none".into()
+            } else {
+                usable.join(", ")
+            }
         );
-        for s in &problems {
+        let (detail, rest): (Vec<&&discover::Status>, Vec<&&discover::Status>) = problems
+            .iter()
+            .partition(|s| all || relevant(&cfg, &roster, s));
+        let mut group = None;
+        for s in &detail {
+            if group != Some(s.group) {
+                println!("\n{}", s.group.title());
+                group = Some(s.group);
+            }
             println!(
                 "- {}: {}{}",
                 s.name,
@@ -1043,6 +1103,19 @@ fn cmd_doctor(json: bool) -> Result<i32> {
                     .map(|f| format!("\n    fix: {f}"))
                     .unwrap_or_default()
             );
+        }
+        if !rest.is_empty() {
+            println!("\nNot set up here (`cadre doctor --all` gives the fix for each):");
+            let mut groups: Vec<agent::Group> = rest.iter().map(|s| s.group).collect();
+            groups.dedup();
+            for g in groups {
+                let names: Vec<&str> = rest
+                    .iter()
+                    .filter(|s| s.group == g)
+                    .map(|s| s.name.as_str())
+                    .collect();
+                println!("  {}: {}", g.title(), names.join(", "));
+            }
         }
         if roster.len() < 2 {
             println!("\nYou need at least two usable agents to run cadre.");
@@ -1100,7 +1173,7 @@ fn cmd_init(force: bool, json: bool) -> Result<i32> {
         text.push_str(&format!("# {line}\n"));
     }
     text.push('\n');
-    text.push_str("# Add any agent. The prompt goes on stdin unless an arg contains {prompt}.\n# [agents.my-agent]\n# kind = \"exec\"\n# command = \"my-agent\"\n# args = [\"--print\"]\n#\n# Or an OpenAI-compatible server:\n# [agents.my-server]\n# kind = \"http\"\n# api = \"openai\"\n# base_url = \"http://localhost:8000/v1\"\n# requires_model = true\n");
+    text.push_str("# Add any agent. The prompt goes on stdin unless an arg contains {prompt}.\n# [agents.my-agent]\n# kind = \"exec\"\n# command = \"my-agent\"\n# args = [\"--print\"]\n#\n# Or a model server. api is \"openai\", \"ollama\" or \"anthropic\"; a key is read from the\n# environment variable api_key_env names and never stored here.\n# [agents.my-server]\n# kind = \"http\"\n# api = \"openai\"\n# base_url = \"http://localhost:8000/v1\"\n# requires_model = true\n# api_key_env = \"MY_SERVER_KEY\"\n#\n# `cadre agents --all` lists the built-in presets (CLIs, local servers, hosted APIs);\n# docs/presets.md in the cadre repository describes each.\n");
     if let Some(dir) = path.parent() {
         std::fs::create_dir_all(dir)?;
     }
