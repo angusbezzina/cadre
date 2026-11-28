@@ -1,6 +1,6 @@
 <p align="center"><img src="assets/cadre-mark.png" alt="" width="112"></p>
 
-<h1 align="center">cadre</h1>
+<h1 align="center">Cadre</h1>
 
 <p align="center">Convene the AI agents on your machine to <b>debate</b> a question or <b>collaborate</b> on an artifact.</p>
 
