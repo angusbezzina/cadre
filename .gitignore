@@ -1,17 +1,25 @@
-
-# Beads / Dolt files (added by bd init)
-.dolt/
-*.db
-.beads-credential-key
-.beads/proxieddb/
-*.gate.lock*
-
+# Rust
 /target
 
-# impeccable working material
-.impeccable/config.local.json
-.impeccable/review/
-.impeccable/mocks/
-.impeccable/brief-body.md
-.impeccable/questions/
+# OS & editor files
 .DS_Store
+*.swp
+*.swo
+*~
+
+# Local environment secrets
+.env
+.env.*
+
+# Local agent harness & tooling dotfiles (keep .github/ and .claude-plugin/ tracked)
+.agents/
+.beads/
+.claude/
+.codex/
+.cursor/
+.impeccable/
+skills-lock.json
+.dolt/
+.beads-credential-key
+*.db
+*.gate.lock*
