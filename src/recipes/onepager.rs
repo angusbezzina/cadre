@@ -78,7 +78,7 @@ pub struct OnePagerRecipe;
 const GUIDANCE: &str = "Content rules:
 - title: a name of two to four words, not a name plus an explanation.
 - question: the question the brief asks, restated as one plain question a reader who never saw the brief understands.
-- answer: the topline answer in one or two sentences. It answers the question directly (yes, no, which, how much) and its decisive clause is in **bold**, naming a quantity, a date or a change.
+- answer: the topline answer in one or two sentences, at most 40 words; it is set as a headline. It answers the question directly (yes, no, which, how much) and its decisive clause is in **bold**, naming a quantity, a date or a change.
 - reasons: three to five, strongest first. point is one sentence a reader could repeat. evidence lists what the participants said about that point in the drafts and reviews: by is the participant's letter, stance is supports or dissents, says is the claim in one sentence, quoted or closely paraphrased, with its number or source when it had one. Every reason has at least one supporting item; include a dissent wherever a participant argued against the point.
 - differing: every view a participant held that the answer does not take. by is the letters that held it, view is the view in one sentence, outcome is overruled, partly (some of it was adopted) or open (still unresolved), and why says in one sentence what decided it. Empty only when every participant agreed throughout.
 - next_step: one named decider, the decision and a date; or exactly \"No decision needed: for information.\"
@@ -152,6 +152,12 @@ impl Recipe for OnePagerRecipe {
             f.push("the one-pager has no answer".into());
         } else if !p.answer.contains("**") {
             f.push("the answer has no **bold** decisive clause".into());
+        }
+        let words = p.answer.split_whitespace().count();
+        if words > 40 {
+            f.push(format!(
+                "the answer has {words} words; it is set as a headline, so keep it to 40 and move detail into the reasons"
+            ));
         }
         let n = p.reasons.len();
         if !(3..=5).contains(&n) {
@@ -355,7 +361,7 @@ fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
         String::from("<section class=\"why\" id=\"why\"><h2>Why</h2><ol class=\"reasons\">");
     for r in &p.reasons {
         s.push_str(&format!(
-            "<li class=\"reason\"><p class=\"point\">{}</p>",
+            "<li class=\"reason\"><p class=\"point\"><span>{}</span></p>",
             inline_html(r.point.trim())
         ));
         if !r.evidence.is_empty() {
