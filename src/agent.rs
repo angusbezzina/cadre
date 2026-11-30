@@ -115,8 +115,16 @@ pub struct FailureRule {
 #[derive(Deserialize, Serialize, Clone, Debug)]
 #[serde(deny_unknown_fields)]
 pub struct ModelDetect {
-    pub toml_file: String,
+    /// A TOML settings file whose top-level `key` names the model (codex).
+    pub toml_file: Option<String>,
+    /// A JSON settings file whose top-level `key` names the model (agy).
+    pub json_file: Option<String>,
     pub key: String,
+    /// The file holds the model's display name, such as `Gemini 4 Neon
+    /// (High)`; record it as the id the CLI's model flag takes,
+    /// `gemini-4-neon-high`.
+    #[serde(default)]
+    pub slug: bool,
 }
 
 #[derive(Deserialize, Serialize, Clone, Debug)]
@@ -413,6 +421,12 @@ impl Agent {
         }
     }
 
+    /// The model this agent runs: the one named, else the one its settings
+    /// name. For an agent that fails before it replies.
+    pub fn known_model(&self) -> Option<String> {
+        self.model.clone().or_else(|| detect_model(&self.spec))
+    }
+
     /// The same agent and model as `other`, treating an unnamed model as a match.
     pub fn same_as(&self, other: &Agent) -> bool {
         self.name == other.name
@@ -480,16 +494,40 @@ pub fn ask(agent: &Agent, req: &Request) -> Result<Reply, AgentError> {
     }?;
     r.duration_ms = start.elapsed().as_millis() as u64;
     if r.model.is_none() {
-        r.model = agent.model.clone().or_else(|| detect_model(&agent.spec));
+        r.model = agent.known_model();
     }
     Ok(r)
 }
 
+/// The model a CLI is set to use when none is named, read from its settings
+/// file, for CLIs whose output does not say which model answered.
 pub fn detect_model(spec: &AgentSpec) -> Option<String> {
     let d = spec.model_detect.as_ref()?;
-    let text = std::fs::read_to_string(expand_home(&d.toml_file)).ok()?;
-    let table: toml::Table = toml::from_str(&text).ok()?;
-    table.get(&d.key)?.as_str().map(String::from)
+    let read = |f: &String| std::fs::read_to_string(expand_home(f)).ok();
+    let name = if let Some(text) = d.toml_file.as_ref().and_then(read) {
+        let table: toml::Table = toml::from_str(&text).ok()?;
+        table.get(&d.key)?.as_str()?.to_string()
+    } else {
+        let text = d.json_file.as_ref().and_then(read)?;
+        let v: Value = serde_json::from_str(&text).ok()?;
+        v.get(&d.key)?.as_str()?.to_string()
+    };
+    let name = if d.slug { slug(&name) } else { name };
+    Some(name).filter(|n| !n.trim().is_empty())
+}
+
+/// `Gemini 4 Neon (High)` as `gemini-4-neon-high`: lower case, with each run
+/// of anything but letters, digits and dots as one hyphen.
+fn slug(name: &str) -> String {
+    let mut out = String::new();
+    for c in name.chars().flat_map(char::to_lowercase) {
+        if c.is_alphanumeric() || c == '.' {
+            out.push(c);
+        } else if !out.is_empty() && !out.ends_with('-') {
+            out.push('-');
+        }
+    }
+    out.trim_end_matches('-').to_string()
 }
 
 fn classify(spec: &AgentSpec, msg: &str, default: ErrorClass) -> ErrorClass {
@@ -1253,6 +1291,44 @@ mod tests {
         );
         assert_eq!(expand_env("no placeholders").unwrap(), "no placeholders");
         assert!(expand_env("{env:OPEN").is_err());
+    }
+
+    #[test]
+    fn a_default_model_comes_from_a_toml_or_json_settings_file() {
+        let dir = std::env::temp_dir().join(format!("cadre-detect-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let toml_file = dir.join("config.toml");
+        let json_file = dir.join("settings.json");
+        std::fs::write(&toml_file, "model = \"gpt-6.2-astra\"\n").unwrap();
+        std::fs::write(&json_file, r#"{"model": "Gemini 4 Neon (High)"}"#).unwrap();
+        let spec = |detect: String| -> AgentSpec {
+            toml::from_str(&format!(
+                "kind = \"exec\"\ncommand = \"x\"\nmodel_detect = {{ {detect} }}"
+            ))
+            .unwrap()
+        };
+        let toml_spec = spec(format!("toml_file = {:?}, key = \"model\"", toml_file));
+        assert_eq!(detect_model(&toml_spec).as_deref(), Some("gpt-6.2-astra"));
+        let shown = spec(format!("json_file = {:?}, key = \"model\"", json_file));
+        assert_eq!(
+            detect_model(&shown).as_deref(),
+            Some("Gemini 4 Neon (High)")
+        );
+        let id = spec(format!(
+            "json_file = {:?}, key = \"model\", slug = true",
+            json_file
+        ));
+        assert_eq!(detect_model(&id).as_deref(), Some("gemini-4-neon-high"));
+        let missing = spec("json_file = \"/nonexistent/settings.json\", key = \"model\"".into());
+        assert_eq!(detect_model(&missing), None);
+        std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn display_names_slug_to_model_ids() {
+        assert_eq!(slug("Gemini 3.8 Flash (High)"), "gemini-3.8-flash-high");
+        assert_eq!(slug("  Gemini 4 Neon (XHigh) "), "gemini-4-neon-xhigh");
+        assert_eq!(slug("gemini-4-neon-high"), "gemini-4-neon-high");
     }
 
     fn http_spec(extra: &str) -> AgentSpec {

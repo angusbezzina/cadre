@@ -180,7 +180,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
         .collect();
     let mut models: BTreeMap<String, Option<String>> = parts
         .iter()
-        .map(|p| (p.label.clone(), p.agent.model.clone()))
+        .map(|p| (p.label.clone(), p.agent.known_model()))
         .collect();
     store.emit(json!({
         "type": "run_started", "kind": "collab", "recipe": recipe.name(),

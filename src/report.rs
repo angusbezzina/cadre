@@ -630,11 +630,7 @@ fn agents_html(people: &People) -> String {
             i % 6 + 1,
             crate::icons::html(&display_name(w)),
             html_escape(&display_name(w)),
-            w.model
-                .as_deref()
-                .filter(|m| !display_name(w).ends_with(m))
-                .map(|m| format!(" <span class=\"model\">{}</span>", html_escape(m)))
-                .unwrap_or_default()
+            crate::recipes::model_html(w)
         ));
     }
     s.push_str("</ul>");

@@ -28,7 +28,8 @@ Optional keys:
 | `files` | Files written for each call into a fresh folder that `{files}` names, and removed after: `[agents.x.files] "agent.md" = "---\ntools: []\n---\n{system}\n"`. For CLIs that take their system prompt or tool settings only from a file. A template that uses `{system}` counts as a system-prompt flag. |
 | `env_remove`, `env` | Environment scrubbing and additions for the child; `env` values may use the placeholders, e.g. `{ TOOL_CONFIG = "{files}/config" }`. |
 | `failures` | `[{ contains = "quota", class = "rate_limited" }]`, mapping error text to a class. |
-| `version_args`, `sessions`, `model_detect`, `timeout_secs`, `install_hint`, `signin_hint` | Discovery, most-used ranking, default-model detection, per-agent timeout, and help text. |
+| `model_detect` | Where to find the model a CLI is set to use when its output doesn't say which model answered: `{ toml_file = "~/.codex/config.toml", key = "model" }` or `{ json_file = "...", key = "model" }`. Add `slug = true` when the file holds a display name, so `Gemini 4 Neon (High)` is recorded as `gemini-4-neon-high`. Pages show "default model" for an agent with neither. |
+| `version_args`, `sessions`, `timeout_secs`, `install_hint`, `signin_hint` | Discovery, most-used ranking, per-agent timeout, and help text. |
 
 Each agent runs in its own process group with `CADRE_DEPTH=1` set. On a timeout or Ctrl-C, the agent and everything it started are killed.
 

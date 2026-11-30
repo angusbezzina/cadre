@@ -723,7 +723,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
     let judgement: Judgement;
     let mut scores_out: Vec<ScoreOut>;
     let side_of = |label: &str| alive.iter().find(|s| s.p.label == label).copied();
-    let model_of = |s: &Side| s.model.clone().or_else(|| s.p.agent.model.clone());
+    let model_of = |s: &Side| s.model.clone().or_else(|| s.p.agent.known_model());
 
     if inp.judge == "panel" {
         let parts: Vec<Participant> = alive.iter().map(|s| s.p.clone()).collect();
@@ -886,7 +886,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         let was_participant = alive.iter().any(|s| s.p.agent.same_as(&agent));
         judge_out = JudgeOut {
             agent: agent.id(),
-            model: model.or(agent.model.clone()),
+            model: model.or_else(|| agent.known_model()),
             mode: "single".into(),
             source: if i == 0 {
                 inp.judge_source.clone()
@@ -940,7 +940,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         .map(|s| ParticipantOut {
             label: s.p.label.clone(),
             agent: s.p.agent.id(),
-            model: s.model.clone().or_else(|| s.p.agent.model.clone()),
+            model: s.model.clone().or_else(|| s.p.agent.known_model()),
             final_position: s.current.position.clone(),
             final_stance: s.stance(),
             degraded: s.degraded,

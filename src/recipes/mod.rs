@@ -124,6 +124,20 @@ pub fn display_name(w: &Who) -> String {
         .to_string()
 }
 
+/// The model beside an agent's name. An agent whose output and settings never
+/// say which model answered ran on its own default, and the page says so
+/// rather than leave a gap.
+pub fn model_html(w: &Who) -> String {
+    match w.model.as_deref() {
+        Some(m) if display_name(w).ends_with(m) => String::new(),
+        Some(m) => format!(
+            " <span class=\"model\">{}</span>",
+            crate::util::html_escape(m)
+        ),
+        None => " <span class=\"model\" title=\"The agent did not report which model answered\">default model</span>".into(),
+    }
+}
+
 pub trait Recipe: Sync {
     fn name(&self) -> &'static str;
     /// What is being made, as a noun phrase ("a spike one-pager").

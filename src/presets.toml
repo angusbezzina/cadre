@@ -62,6 +62,8 @@ ungrounded_args = ["--settings", '{"permissions":{"deny":["command(*)"]}}']
 grounded_args = ["--settings", '{"permissions":{"deny":["command(*)"]}}']
 version_args = ["--version"]
 sessions = ["~/.gemini/antigravity-cli"]
+# Its JSON output does not name the model; its settings do, by display name.
+model_detect = { json_file = "~/.gemini/antigravity-cli/settings.json", key = "model", slug = true }
 auto = true
 install_hint = "curl -fsSL https://antigravity.google/cli/install.sh | bash"
 signin_hint = "run `agy` once and sign in with Google"
@@ -99,6 +101,8 @@ args = ["run", "--format", "json", "{extra}", "{prompt}"]
 model_args = ["-m", "{model}"]
 version_args = ["--version"]
 sessions = ["~/.local/share/opencode"]
+# Its events name no model; its config's default, when set, is provider/model.
+model_detect = { json_file = "~/.config/opencode/opencode.json", key = "model" }
 install_hint = "curl -fsSL https://opencode.ai/install | bash"
 
 [agents.opencode.output]

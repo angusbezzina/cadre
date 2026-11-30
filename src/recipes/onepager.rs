@@ -599,10 +599,7 @@ fn agents_html(opts: &EmitOpts) -> String {
             i % 6 + 1,
             icons::html(&name),
             html_escape(&name),
-            w.model
-                .as_deref()
-                .map(|m| format!(" <span class=\"model\">{}</span>", html_escape(m)))
-                .unwrap_or_default(),
+            super::model_html(w),
             if w.lead {
                 " <span class=\"role\">lead</span>"
             } else {
