@@ -47,7 +47,7 @@ templates_dir = "~/cadre-templates"
 
 `--template FILE` uses one file for one run, and `cadre show <run> --template FILE` re-renders a finished run. Slots:
 
-- One-pager: `{{title}}`, `{{question}}`, `{{full_question}}` (the brief behind a disclosure; empty outside a run), `{{answer}}`, `{{agents}}`, `{{date}}`, `{{stamp}}` (plain text), `{{badge}}` (the run badge), `{{rerun}}` (the re-run dialog the badge's button opens; put it near the end of `<body>`), `{{byline}}`, `{{content}}` (every section), or `{{section:why}}`, `{{section:differing}}` and `{{section:next}}` one at a time. A template needs `{{content}}`, `{{answer}}` or a `{{section:...}}` slot.
+- One-pager: `{{title}}`, `{{question}}`, `{{full_question}}` (the brief behind a disclosure; empty outside a run), `{{answer}}`, `{{outcome}}` (how the differing views came out and who wrote the answer), `{{agents}}`, `{{date}}`, `{{stamp}}` (plain text), `{{badge}}` (the run badge), `{{rerun}}` (the re-run dialog the badge's button opens; put it near the end of `<body>`), `{{byline}}`, `{{content}}` (every section), or `{{section:why}}`, `{{section:differing}}` and `{{section:next}}` one at a time. A template needs `{{content}}`, `{{answer}}` or a `{{section:...}}` slot.
 - Mock: `{{title}}`, `{{shell}}`, `{{tabs}}`, `{{screens}}`, `{{paths}}`, `{{states}}`, `{{notes}}`, `{{agents}}`, `{{date}}`, `{{stamp}}`, `{{badge}}`, `{{rerun}}`, `{{avatars}}` (who made it, as avatars), `{{byline}}`. Keep the kit's class names (listed in `src/recipes/mock.rs`): the agents write screens against them.
 
 The debate report (`debate.html`) is built in and not templated.

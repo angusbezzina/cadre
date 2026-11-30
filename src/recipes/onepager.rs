@@ -595,6 +595,50 @@ fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
     out
 }
 
+/// The row under the answer, as on a debate's decision: how the panel's
+/// views came out, and which agent wrote the answer.
+fn outcome_html(p: &OnePager, opts: &EmitOpts) -> String {
+    let n = opts.participants.len();
+    if n == 0 {
+        return String::new();
+    }
+    let fact = |label: &str, value: String| format!("<div><dt>{label}</dt><dd>{value}</dd></div>");
+    let outcome = if p.differing.is_empty() {
+        format!("<strong>Agreed</strong>, all {n}")
+    } else {
+        let count = |o: Outcome| p.differing.iter().filter(|d| d.outcome == o).count();
+        let parts: Vec<String> = [
+            (Outcome::Overruled, "overruled"),
+            (Outcome::Partly, "partly adopted"),
+            (Outcome::Open, "left open"),
+        ]
+        .into_iter()
+        .filter(|(o, _)| count(*o) > 0)
+        .map(|(o, l)| format!("{} {l}", count(o)))
+        .collect();
+        let k = p.differing.len();
+        format!(
+            "<strong>{k} differing view{}</strong>, {}",
+            if k == 1 { "" } else { "s" },
+            parts.join(", ")
+        )
+    };
+    let mut facts = fact("Outcome", outcome);
+    if let Some(w) = opts.participants.iter().find(|w| w.lead) {
+        let name = super::display_name(w);
+        facts.push_str(&fact(
+            "Written by",
+            format!(
+                "<span class=\"who\">{}{}</span>{}",
+                icons::html(&name),
+                html_escape(&name),
+                super::model_html(w)
+            ),
+        ));
+    }
+    format!("<dl class=\"outcome-line\">{facts}</dl>")
+}
+
 fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
     let secs = sections(p, opts);
     let content: String = secs.iter().map(|(_, s)| s.as_str()).collect();
@@ -605,6 +649,7 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
         ("{{question}}", inline_html(p.question.trim())),
         ("{{full_question}}", super::full_question_html(opts)),
         ("{{answer}}", inline_html(p.answer.trim())),
+        ("{{outcome}}", outcome_html(p, opts)),
         ("{{agents}}", super::agents_row(&opts.participants)),
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),

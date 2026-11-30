@@ -344,6 +344,23 @@ ol, ul { padding: 0; list-style: none; }
   background: color-mix(in oklab, var(--acting) var(--wash), var(--sheet));
   box-shadow: 0 0 0 4px color-mix(in oklab, var(--act) 3%, transparent), 0 16px 36px -26px color-mix(in oklab, var(--act) 40%, transparent);
 }
+/* Under the answer, as on a debate's decision: how the views came out and
+   who wrote it. */
+.outcome-line {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.75rem 2.5rem;
+  margin: 1.15rem 0 0;
+  padding-top: 0.95rem;
+  border-top: 1px solid color-mix(in oklab, var(--ask) 35%, var(--decided));
+  font-family: var(--font-ui);
+}
+.outcome-line dt { font-size: var(--size-small); color: color-mix(in oklab, var(--ink) 68%, var(--decided)); margin-bottom: 0.15rem; }
+.outcome-line dd { margin: 0; font-size: 0.95rem; color: var(--ink); }
+.outcome-line dd strong { font-weight: 650; }
+.outcome-line .who { font-weight: 650; display: inline-flex; align-items: center; gap: 0.4rem; vertical-align: -0.05em; }
+.outcome-line .model { font-style: italic; color: color-mix(in oklab, var(--ink) 68%, var(--decided)); }
+@media print { .outcome-line { margin-top: 0.35rem; padding-top: 0.3rem; gap: 0.2rem 1.5rem; } .outcome-line dd { font-size: 9pt; } }
 .board > section > .decision { font-weight: 750; max-width: 44ch; text-wrap: pretty; }
 .decision strong { font-weight: 800; }
 
@@ -561,6 +578,7 @@ details[open] > :not(summary) { animation: rise 0.35s var(--ease-settle); }
   <section id="decision">
     <h2>Answer</h2>
     <p class="decision">{{answer}}</p>
+    {{outcome}}
   </section>
   {{content}}
 </main>
