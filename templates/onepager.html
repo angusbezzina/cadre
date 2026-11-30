@@ -347,8 +347,8 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
 .view.open .outcome { color: var(--mixed); border-style: dashed; border-color: color-mix(in oklab, var(--mixed) 55%, transparent); background: color-mix(in oklab, var(--mixed) 10%, transparent); }
 /* Who held it: overlapping avatars, each ringed in the page colour so the
    overlap reads as a stack. */
-.holders { display: flex; align-items: center; margin-top: 0.55rem; padding-left: 0.6rem; }
-.avatar {
+.faces { display: flex; align-items: center; margin-top: 0.55rem; padding-left: 0.6rem; }
+.face {
   --size: 2.4rem;
   position: relative;
   display: grid;
@@ -361,11 +361,11 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
   background: color-mix(in oklab, var(--ink) 8%, var(--sheet));
   transition: transform 0.2s var(--ease-settle);
 }
-.avatar:has(.bot) { background: color-mix(in oklab, var(--who, var(--ink-soft)) 18%, var(--sheet)); }
-.avatar:hover, .avatar:focus-visible { transform: translateY(-2px); z-index: 2; }
-.avatar:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.face:has(.bot) { background: color-mix(in oklab, var(--who, var(--ink-soft)) 18%, var(--sheet)); }
+.face:hover, .face:focus-visible { transform: translateY(-2px); z-index: 2; }
+.face:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* The agent's name, beside its avatar on hover or focus; read by screen readers always. */
-.avatar .tip {
+.face .tip {
   position: absolute;
   top: 50%;
   left: calc(100% + 0.5rem);
@@ -380,7 +380,7 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
   opacity: 0;
   transition: opacity 0.15s ease, translate 0.2s var(--ease-settle);
 }
-.avatar .tip::after {
+.face .tip::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -389,8 +389,8 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
   border: 0.3rem solid transparent;
   border-right-color: var(--ink);
 }
-.avatar:hover .tip, .avatar:focus-visible .tip { opacity: 1; translate: 0 -50%; }
-.avatar .agent-icon { --icon: 1.25rem; }
+.face:hover .tip, .face:focus-visible .tip { opacity: 1; translate: 0 -50%; }
+.face .agent-icon { --icon: 1.25rem; }
 .view-text { font-weight: 600; text-wrap: pretty; }
 .view-why { color: var(--ink-soft); text-wrap: pretty; }
 
@@ -501,6 +501,7 @@ details[open] > :not(summary) { animation: rise 0.35s var(--ease-settle); }
   </section>
   {{content}}
 </main>
+{{rerun}}
 <script>
 (function () {
   if (!("IntersectionObserver" in window)) return;

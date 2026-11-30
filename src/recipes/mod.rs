@@ -24,13 +24,63 @@ pub struct EmitOpts {
     pub run_dir: Option<PathBuf>,
 }
 
-/// The run badge for a page, or nothing outside a run.
+/// The re-run dialog a page carries in its `{{rerun}}` slot.
+const RERUN: &str = include_str!("../../templates/rerun.html");
+
+/// What the re-run dialog starts from: the run's agents, lead and folder
+/// access, read from its run.json. None outside a collab run.
+fn rerun_data(opts: &EmitOpts) -> Option<serde_json::Value> {
+    let dir = opts.run_dir.as_deref()?;
+    let run: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).ok()?).ok()?;
+    match serde_json::from_value(run["inputs"].clone()).ok()? {
+        crate::store::RunInputs::Collab(i) => Some(serde_json::json!({
+            "run": opts.run,
+            "agents": i.agents,
+            "lead": i.lead,
+            "grounded": i.grounded,
+        })),
+        crate::store::RunInputs::Debate(_) => None,
+    }
+}
+
+/// The run badge for a page, with its re-run button when the run can be
+/// re-run; nothing outside a run.
 pub fn badge(opts: &EmitOpts) -> String {
     if opts.run.is_empty() {
         return String::new();
     }
     let when = opts.run_dir.as_deref().and_then(crate::report::run_when);
-    crate::report::badge(&opts.run, when.as_ref(), opts.elapsed_secs, false)
+    let rerun = rerun_data(opts).is_some();
+    crate::report::badge(&opts.run, when.as_ref(), opts.elapsed_secs, rerun)
+}
+
+/// The re-run dialog with the run's settings, or nothing when there are none.
+pub fn rerun_html(opts: &EmitOpts) -> String {
+    match rerun_data(opts) {
+        // Inside a <script> element, "</" would end it early.
+        Some(d) => RERUN.replace("{{run_data}}", &d.to_string().replace('<', "\\u003c")),
+        None => String::new(),
+    }
+}
+
+/// A row of overlapping agent avatars, each naming its agent on hover or
+/// focus and always to screen readers. Items are (colour slot, name, tip).
+pub fn faces(items: &[(usize, String, String)], label: &str) -> String {
+    let lis: String = items
+        .iter()
+        .map(|(n, name, tip)| {
+            format!(
+                "<li class=\"face\" data-agent=\"{n}\" tabindex=\"0\">{}<span class=\"tip\">{}</span></li>",
+                crate::icons::html(name),
+                crate::util::html_escape(tip)
+            )
+        })
+        .collect();
+    format!(
+        "<ul class=\"faces\" aria-label=\"{}\">{lis}</ul>",
+        crate::util::html_escape(label)
+    )
 }
 
 #[derive(Clone, Debug)]

@@ -461,10 +461,9 @@ fn model_title(w: Option<&Who>) -> String {
         .unwrap_or_default()
 }
 
-/// The agents who held a view, as a row of overlapping avatars. Each names
-/// its agent (and model) on hover and to screen readers.
+/// The agents who held a view, as a row of overlapping avatars.
 fn holders_html(opts: &EmitOpts, letters: &[String]) -> String {
-    let items: String = letters
+    let items: Vec<(usize, String, String)> = letters
         .iter()
         .map(|l| {
             let (n, name, w) = who(opts, l);
@@ -472,14 +471,10 @@ fn holders_html(opts: &EmitOpts, letters: &[String]) -> String {
                 Some(m) => format!("{name} ({m})"),
                 None => name.clone(),
             };
-            format!(
-                "<li class=\"avatar\" data-agent=\"{n}\" tabindex=\"0\">{}<span class=\"tip\">{}</span></li>",
-                icons::html(&name),
-                html_escape(&tip)
-            )
+            (n, name, tip)
         })
         .collect();
-    format!("<ul class=\"holders\" aria-label=\"Held by\">{items}</ul>")
+    super::faces(&items, "Held by")
 }
 
 /// One agent's take on a reason: a one-line row that opens onto its claims.
@@ -632,6 +627,7 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),
         ("{{badge}}", super::badge(opts)),
+        ("{{rerun}}", super::rerun_html(opts)),
         ("{{byline}}", html_escape(&byline(opts))),
     ] {
         out = out.replace(slot, &value);

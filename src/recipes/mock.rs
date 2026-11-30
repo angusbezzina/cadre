@@ -272,6 +272,30 @@ pub fn check_template(text: &str) -> Result<(), String> {
     }
 }
 
+/// Who made the mock, as a row of avatars naming each agent, its model and
+/// the lead.
+fn avatars(people: &[Who]) -> String {
+    if people.is_empty() {
+        return String::new();
+    }
+    let items: Vec<(usize, String, String)> = people
+        .iter()
+        .enumerate()
+        .map(|(i, w)| {
+            let name = super::display_name(w);
+            let mut tip = match w.model.as_deref() {
+                Some(m) => format!("{name} ({m})"),
+                None => name.clone(),
+            };
+            if w.lead {
+                tip.push_str(", lead");
+            }
+            (i % 6 + 1, name, tip)
+        })
+        .collect();
+    super::faces(&items, "Made by")
+}
+
 fn agents_html(people: &[Who]) -> String {
     if people.is_empty() {
         return String::new();
@@ -358,6 +382,8 @@ pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),
         ("{{badge}}", super::badge(opts)),
+        ("{{rerun}}", super::rerun_html(opts)),
+        ("{{avatars}}", avatars(&opts.participants)),
         ("{{byline}}", html_escape(&byline)),
         ("{{title}}", html_escape(m.title.trim())),
     ] {

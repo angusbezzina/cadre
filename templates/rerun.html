@@ -1,0 +1,213 @@
+<style>
+/* The re-run button in the run badge, shown by the script below only when the
+   dialog can work. */
+.run:has(.rerun:not([hidden])) { padding-right: 0.2rem; }
+.rerun {
+  display: inline-grid;
+  place-items: center;
+  width: 1.7rem;
+  height: 1.7rem;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  color: var(--ink-soft);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease-settle), color 0.2s ease;
+}
+.rerun:hover { background: color-mix(in oklab, var(--ask) 20%, transparent); color: var(--ink); }
+.rerun svg { width: 0.95rem; height: 0.95rem; transition: transform 0.5s var(--ease-settle); }
+.rerun:hover svg { transform: rotate(200deg); }
+.rerun[hidden] { display: none; }
+/* The re-run dialog. A saved page cannot start agents, so it builds the
+   command and copies it. Its classes carry rr- so they never touch a mock's
+   own kit. */
+.rerun-dialog {
+  font-family: var(--font-ui);
+  width: min(32rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 1px solid color-mix(in oklab, var(--ink) 14%, var(--sheet));
+  border-radius: 14px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 30px 80px -30px oklch(0.1 0.02 160 / 0.65);
+}
+.rerun-dialog::backdrop { background: oklch(0.2 0.02 160 / 0.4); backdrop-filter: blur(3px); }
+.rerun-dialog[open] { animation: rr-pop 0.35s var(--ease-settle); }
+.rerun-dialog[open]::backdrop { animation: rr-fade 0.35s ease; }
+@keyframes rr-pop { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
+@keyframes rr-fade { from { opacity: 0; } }
+.rerun-form { display: grid; gap: 1.15rem; padding: 1.5rem 1.5rem 1.25rem; }
+.rerun-form h2 { margin: 0; font: 700 1.2rem/1.25 var(--font-display); letter-spacing: -0.01em; color: var(--ink); }
+.rerun-sub { margin: 0.3rem 0 0; font-size: var(--size-small); color: var(--ink-soft); }
+.rerun-form fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+.rerun-form legend, .rr-field > span {
+  display: block;
+  padding: 0;
+  margin-bottom: 0.45rem;
+  font: 700 var(--size-small)/1.3 var(--font-display);
+  color: var(--ink-soft);
+}
+.rr-field { display: block; }
+.rerun-agents { display: flex; flex-wrap: wrap; gap: 0.4rem; margin-bottom: 0.5rem; }
+.rr-pick {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.3rem 0.7rem 0.3rem 0.55rem;
+  border: 1px solid var(--rule);
+  border-radius: 999px;
+  font-size: var(--size-small);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease-settle), border-color 0.2s var(--ease-settle);
+}
+.rr-pick:has(input:checked) { border-color: color-mix(in oklab, var(--ask) 60%, var(--sheet)); background: color-mix(in oklab, var(--ask) 13%, var(--sheet)); }
+.rerun-form input[type="checkbox"] { accent-color: var(--ask); margin: 0; width: auto; height: auto; }
+.rerun-form input[type="text"], .rerun-form select {
+  width: 100%;
+  padding: 0.45rem 0.6rem;
+  border: 1px solid var(--rule);
+  border-radius: 7px;
+  background: color-mix(in oklab, var(--ink) 3%, var(--sheet));
+  color: var(--ink);
+  font: var(--size-small)/1.3 var(--font-ui);
+}
+.rr-check { display: flex; align-items: center; gap: 0.55rem; font-size: var(--size-small); cursor: pointer; }
+.rerun-cmd {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--ink) 7%, var(--sheet));
+  font: var(--size-small)/1.5 var(--font-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.rerun-note { margin: 0; font-size: var(--size-small); color: var(--ink-soft); }
+.rerun-note.warn { color: var(--against, var(--agent-3)); font-weight: 600; }
+.rerun-form footer { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.rr-btn {
+  padding: 0.6rem 1rem;
+  border: 1px solid var(--rule);
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 var(--size-small)/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease-settle), opacity 0.2s ease;
+}
+.rr-btn:hover { background: color-mix(in oklab, var(--ink) 6%, var(--sheet)); }
+.rr-btn.primary { background: var(--ask); border-color: var(--ask); color: var(--sheet); }
+.rr-btn.primary:hover { background: color-mix(in oklab, var(--ask) 88%, var(--ink)); }
+.rr-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+@media (prefers-reduced-motion: reduce) {
+  .rerun-dialog[open], .rerun-dialog[open]::backdrop { animation: rr-fade 0.2s ease; }
+  .rerun:hover svg { transform: none; }
+}
+@media print { .rerun, .rerun-dialog { display: none !important; } }
+</style>
+<dialog class="rerun-dialog" id="rerun" aria-labelledby="rerun-title">
+  <form method="dialog" class="rerun-form">
+    <header>
+      <h2 id="rerun-title">Run this again</h2>
+      <p class="rerun-sub">Same brief, context and folder as run <code data-run></code>. Change what you like.</p>
+    </header>
+    <fieldset>
+      <legend>Agents</legend>
+      <div class="rerun-agents" data-agents></div>
+      <input type="text" data-more placeholder="More agents, comma-separated, e.g. ollama:qwen3" aria-label="More agents, comma-separated">
+    </fieldset>
+    <label class="rr-field"><span>Lead</span><select data-lead></select></label>
+    <label class="rr-check"><input type="checkbox" data-grounded> Let the agents read the folder the run worked in</label>
+    <pre class="rerun-cmd"><code data-cmd></code></pre>
+    <p class="rerun-note" data-note aria-live="polite">This page can't start agents itself: copy the command and run it in a terminal.</p>
+    <footer>
+      <button class="rr-btn" value="close">Close</button>
+      <button type="button" class="rr-btn primary" data-copy>Copy command</button>
+    </footer>
+  </form>
+</dialog>
+<script type="application/json" id="run-data">{{run_data}}</script>
+<script>
+(function () {
+  // The re-run dialog: start from the run's settings, build the command.
+  var data;
+  try { data = JSON.parse(document.getElementById("run-data").textContent); } catch (e) { return; }
+  var dlg = document.getElementById("rerun");
+  var open = document.querySelector(".rerun");
+  if (!data || !open || !dlg || typeof dlg.showModal !== "function") return;
+  open.hidden = false;
+  var $ = function (sel) { return dlg.querySelector(sel); };
+  var copy = $("[data-copy]"), note = $("[data-note]"), noteText = note.textContent, lead = $("[data-lead]");
+  $("[data-run]").textContent = data.run;
+  data.agents.forEach(function (a) {
+    var label = document.createElement("label");
+    label.className = "rr-pick";
+    var box = document.createElement("input");
+    box.type = "checkbox";
+    box.value = a;
+    box.checked = true;
+    label.appendChild(box);
+    label.appendChild(document.createTextNode(a));
+    $("[data-agents]").appendChild(label);
+  });
+  $("[data-grounded]").checked = data.grounded;
+
+  function quote(s) { return /^[\w.:\/,@=+-]+$/.test(s) ? s : "'" + s.replace(/'/g, "'\\''") + "'"; }
+  function agents() {
+    var out = [];
+    dlg.querySelectorAll("[data-agents] input:checked").forEach(function (b) { out.push(b.value); });
+    $("[data-more]").value.split(",").forEach(function (a) {
+      a = a.trim();
+      if (a && out.indexOf(a) < 0) out.push(a);
+    });
+    return out;
+  }
+  // The lead is one of the agents picked; it keeps its choice while it can.
+  function leads(a) {
+    var cur = lead.value || data.lead;
+    lead.textContent = "";
+    a.forEach(function (x) {
+      var o = document.createElement("option");
+      o.value = x;
+      o.textContent = x;
+      lead.appendChild(o);
+    });
+    lead.value = a.indexOf(cur) >= 0 ? cur : (a[0] || "");
+  }
+  function command() {
+    var a = agents(), cmd = ["cadre", "rerun", data.run];
+    leads(a);
+    if (a.join(",") !== data.agents.join(",")) cmd.push("--agents", quote(a.join(",")));
+    if (lead.value && lead.value !== data.lead) cmd.push("--lead", quote(lead.value));
+    var g = $("[data-grounded]").checked;
+    if (g !== data.grounded) cmd.push(g ? "--grounded" : "--ungrounded");
+    var ok = a.length >= 2;
+    copy.disabled = !ok;
+    note.textContent = ok ? noteText : "Pick at least two agents.";
+    note.classList.toggle("warn", !ok);
+    $("[data-cmd]").textContent = cmd.join(" ");
+  }
+  dlg.addEventListener("input", command);
+  dlg.addEventListener("change", command);
+  open.addEventListener("click", function () { command(); dlg.showModal(); });
+  // A click on the backdrop closes it, like Escape.
+  dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+  copy.addEventListener("click", function () {
+    var text = $("[data-cmd]").textContent;
+    var done = function () {
+      copy.textContent = "Copied";
+      setTimeout(function () { copy.textContent = "Copy command"; }, 1600);
+    };
+    var fallback = function () {
+      var r = document.createRange();
+      r.selectNodeContents($("[data-cmd]"));
+      var sel = getSelection();
+      sel.removeAllRanges();
+      sel.addRange(r);
+      if (document.execCommand("copy")) done();
+    };
+    if (navigator.clipboard) navigator.clipboard.writeText(text).then(done, fallback);
+    else fallback();
+  });
+})();
+</script>

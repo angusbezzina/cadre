@@ -622,6 +622,50 @@ fn collab_config(env: &Env, content: Value, fix: Option<Value>) -> String {
 }
 
 #[test]
+fn a_collab_reruns_with_its_brief_and_new_agents_and_lead() {
+    let env = Env::new("collab-rerun");
+    env.config(&collab_config(&env, onepager(), None));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    let o = env.cadre(&[
+        "--json", "rerun", "last", "--agents", "c1,c2", "--lead", "c2",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["recipe"], "onepager");
+    let dir = std::path::PathBuf::from(v["run_dir"].as_str().unwrap());
+    let run: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(run["inputs"]["brief"], "Spike passkeys");
+    assert_eq!(run["inputs"]["lead"], "c2");
+    assert_eq!(run["inputs"]["agents"].as_array().unwrap().len(), 2);
+
+    // Debate settings, and a lead outside the agents, are refused.
+    let o = env.cadre(&["--json", "rerun", "last", "--rounds", "2"]);
+    assert_eq!(o.status.code(), Some(2));
+    let o = env.cadre(&["--json", "rerun", "last", "--lead", "c3"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
 fn onepager_renders_markdown_html_and_a_user_template() {
     let env = Env::new("onepager");
     env.config(&collab_config(&env, onepager(), None));

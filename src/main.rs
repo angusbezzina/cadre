@@ -103,9 +103,9 @@ enum Cmd {
     },
     /// Finish an interrupted run without repeating finished turns
     Resume { run: String },
-    /// Debate a finished run's question again, with its settings unless you change them
+    /// Run a finished debate or collab again, with its settings unless you change them
     #[command(
-        after_help = "Examples:\n  cadre rerun last\n  cadre rerun 20261127-181608-3a1d --agents claude,codex --rounds 1 --judge panel"
+        after_help = "Examples:\n  cadre rerun last\n  cadre rerun 20261127-181608-3a1d --agents claude,codex --rounds 1 --judge panel\n  cadre rerun 20261129-200000-3f2a --agents claude,codex,agy --lead codex"
     )]
     Rerun(RerunArgs),
     /// List recent runs
@@ -227,19 +227,22 @@ struct RerunArgs {
     /// Agents to convene instead, comma-separated (agent or agent:model)
     #[arg(long, value_delimiter = ',')]
     agents: Vec<String>,
-    /// Rebuttal rounds after the openings
+    /// Collab only: the agent that synthesises the drafts (one of the agents)
+    #[arg(long)]
+    lead: Option<String>,
+    /// Debate only: rebuttal rounds after the openings
     #[arg(long)]
     rounds: Option<u32>,
-    /// Judge: an agent, or `panel`
+    /// Debate only: an agent, or `panel`
     #[arg(long)]
     judge: Option<String>,
-    /// How much of the result to show: short, page or full
+    /// Debate only: how much of the result to show: short, page or full
     #[arg(long)]
     length: Option<Length>,
-    /// Override a length limit, e.g. detail=100 (repeatable or comma-separated)
+    /// Debate only: override a length limit, e.g. detail=100 (repeatable or comma-separated)
     #[arg(long = "limit", value_delimiter = ',', value_name = "KEY=WORDS")]
     limits: Vec<String>,
-    /// Let the agents read the folder the run debated in (read-only)
+    /// Let the agents read the folder the run worked in (read-only)
     #[arg(long, conflicts_with = "ungrounded")]
     grounded: bool,
     /// Keep the agents out of that folder
@@ -634,21 +637,25 @@ fn cmd_resume(run: &str, json: bool) -> Result<i32> {
     }
 }
 
-/// A new run of an old debate: its question, context and folder, with the
-/// settings it ran under except those given here.
+/// A new run of an old debate or collab: its question or brief, context and
+/// folder, with the settings it ran under except those given here.
 fn cmd_rerun(a: RerunArgs, json: bool) -> Result<i32> {
     guard_depth()?;
     let cfg = Config::load()?;
     let dir = store::resolve(&a.run)?;
     let run: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("run.json"))?)?;
-    let RunInputs::Debate(mut inputs) = serde_json::from_value(run["inputs"].clone())
-        .map_err(|e| exit(USAGE, format!("run {} cannot be read: {e}", dir.display())))?
-    else {
+    let inputs: RunInputs = serde_json::from_value(run["inputs"].clone())
+        .map_err(|e| exit(USAGE, format!("run {} cannot be read: {e}", dir.display())))?;
+    let mut inputs = match inputs {
+        RunInputs::Debate(d) => d,
+        RunInputs::Collab(c) => return rerun_collab(&cfg, a, c, &run, json),
+    };
+    if a.lead.is_some() {
         return Err(exit(
             USAGE,
-            "rerun repeats a debate; start a collab again with `cadre collab`",
+            "--lead applies to collab runs; a debate has a judge",
         ));
-    };
+    }
     if !a.agents.is_empty() {
         inputs.agents = resolve_roster(&cfg, &a.agents)?.0;
     }
@@ -690,6 +697,70 @@ fn cmd_rerun(a: RerunArgs, json: bool) -> Result<i32> {
     let store = Store::create(&RunInputs::Debate(inputs.clone()), json)?;
     store.note(format!("a rerun of {}", run["id"].as_str().unwrap_or("")));
     finish_debate(&cfg, &store, &inputs, json)
+}
+
+/// A new run of an old collab: its recipe, brief, context and folder, with
+/// the agents, lead, folder access and timeout it ran under unless given.
+fn rerun_collab(
+    cfg: &Config,
+    a: RerunArgs,
+    mut inputs: CollabInputs,
+    run: &Value,
+    json: bool,
+) -> Result<i32> {
+    if a.rounds.is_some() || a.judge.is_some() || a.length.is_some() || !a.limits.is_empty() {
+        return Err(exit(
+            USAGE,
+            "--rounds, --judge, --length and --limit apply to debates; a collab rerun takes --agents, --lead, --grounded and --timeout",
+        ));
+    }
+    if !a.agents.is_empty() {
+        inputs.agents = resolve_roster(cfg, &a.agents)?.0;
+    }
+    match a.lead {
+        Some(l) if !inputs.agents.contains(&l) => {
+            return Err(exit(
+                USAGE,
+                format!(
+                    "--lead {l} is not one of the agents: {}",
+                    inputs.agents.join(", ")
+                ),
+            ))
+        }
+        Some(l) => inputs.lead = l,
+        None if !inputs.agents.contains(&inputs.lead) => inputs.lead = inputs.agents[0].clone(),
+        None => {}
+    }
+    if a.grounded || a.ungrounded {
+        inputs.grounded = a.grounded;
+    }
+    if let Some(t) = a.timeout {
+        inputs.timeout_secs = t;
+    }
+    if inputs.grounded && !inputs.cwd.is_dir() {
+        return Err(exit(
+            USAGE,
+            format!(
+                "the run read {}, which is gone; rerun it with --ungrounded",
+                inputs.cwd.display()
+            ),
+        ));
+    }
+    // A template that has gone since gives way to the built-in one.
+    let gone = inputs.template.as_ref().filter(|t| !t.exists()).cloned();
+    if gone.is_some() {
+        inputs.template = None;
+    }
+    inputs.out = None;
+    let store = Store::create(&RunInputs::Collab(inputs.clone()), json)?;
+    store.note(format!("a rerun of {}", run["id"].as_str().unwrap_or("")));
+    if let Some(t) = gone {
+        store.note(format!(
+            "{} is gone; using the built-in template",
+            t.display()
+        ));
+    }
+    finish_collab(cfg, &store, &inputs, json)
 }
 
 fn cmd_show(

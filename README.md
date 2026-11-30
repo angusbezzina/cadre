@@ -305,7 +305,7 @@ Small models make weak judges, so when a hosted agent is available in the run, k
 
 ## Runs, templates and automation
 
-- **Runs:** Each run is saved in `~/.local/state/cadre/runs/<id>/`. Use `cadre runs` to list them, `cadre show <run>` to re-print or re-render a finished run, `cadre resume <run>` to finish an interrupted run, and `cadre rerun <run>` to debate the same question with different agents or settings. `last` works in place of an id.
+- **Runs:** Each run is saved in `~/.local/state/cadre/runs/<id>/`. Use `cadre runs` to list them, `cadre show <run>` to re-print or re-render a finished run, `cadre resume <run>` to finish an interrupted run, and `cadre rerun <run>` to run the same debate or collab again with different agents or settings. `last` works in place of an id.
 - **Custom HTML templates:** The `onepager` and `mock` outputs read from a short CSS token block at the top of each template, with no Cadre branding beyond a one-line byline. Export and restyle them with `cadre templates export DIR`, then see [docs/reference.md](docs/reference.md#templates).
 - **Scripts and custom harnesses:** Any harness with shell access can call `cadre` without a skill. `cadre prime` prints a 34-line guide for system prompts, hooks or rules files, and `--json` makes every command return one JSON object on stdout (`cadre schema verdict|collab|event` prints its JSON Schema) with progress as NDJSON on stderr. Exit codes and the run directory are in [docs/reference.md](docs/reference.md#the-machine-contract).
 
