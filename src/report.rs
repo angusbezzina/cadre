@@ -642,14 +642,14 @@ fn agents_html(people: &People) -> String {
 }
 
 /// When a run started, read from its run.json.
-struct When {
+pub(crate) struct When {
     /// 2026-11-27T18:16:08Z, for the page's script to show in local time.
-    iso: String,
+    pub iso: String,
     /// 27 Nov 2026 · 18:16 UTC
-    short: String,
+    pub short: String,
 }
 
-fn run_when(run_dir: &Path) -> Option<When> {
+pub(crate) fn run_when(run_dir: &Path) -> Option<When> {
     const MONTHS: [&str; 12] = [
         "January",
         "February",
@@ -681,7 +681,19 @@ const RERUN_ICON: &str = "<svg viewBox=\"0 0 16 16\" aria-hidden=\"true\"><path 
 /// The run badge: when the debate ran, and a button that opens the re-run
 /// dialog. The page's script shows the button only when it can work.
 fn run_badge(v: &Verdict, when: Option<&When>, elapsed_secs: Option<u64>) -> String {
-    let mut tip = format!("cadre run {}", v.run);
+    badge(&v.run, when, elapsed_secs, true)
+}
+
+/// The blue run badge every page shares: when the run started, shown in the
+/// reader's own time by the page's script, with the run and its length on
+/// hover; and, where the page can re-run it, the button for that.
+pub(crate) fn badge(
+    run: &str,
+    when: Option<&When>,
+    elapsed_secs: Option<u64>,
+    rerun: bool,
+) -> String {
+    let mut tip = format!("cadre run {run}");
     if let Some(s) = elapsed_secs {
         tip.push_str(&format!(", took {}", secs(s * 1000)));
     }
@@ -698,9 +710,12 @@ fn run_badge(v: &Verdict, when: Option<&When>, elapsed_secs: Option<u64>) -> Str
             html_escape(&long_date())
         ),
     };
-    format!(
-        "<div class=\"run\">{time}<button type=\"button\" class=\"rerun\" aria-haspopup=\"dialog\" aria-controls=\"rerun\" aria-label=\"Run this debate again\" title=\"Run this debate again\" hidden>{RERUN_ICON}</button></div>"
-    )
+    let button = if rerun {
+        format!("<button type=\"button\" class=\"rerun\" aria-haspopup=\"dialog\" aria-controls=\"rerun\" aria-label=\"Run this debate again\" title=\"Run this debate again\" hidden>{RERUN_ICON}</button>")
+    } else {
+        String::new()
+    };
+    format!("<div class=\"run\">{time}{button}</div>")
 }
 
 /// The settings the re-run dialog starts from, as JSON for the page's script;

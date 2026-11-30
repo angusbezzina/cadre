@@ -438,6 +438,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &CollabInputs) -> Result<(CollabRes
         date: long_date(),
         run: store.id.clone(),
         elapsed_secs: Some(started.elapsed().as_secs()),
+        run_dir: Some(store.dir.clone()),
         participants: alive
             .iter()
             .map(|p| recipes::Who {

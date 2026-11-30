@@ -357,6 +357,7 @@ pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
         ("{{agents}}", agents_html(&opts.participants)),
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),
+        ("{{badge}}", super::badge(opts)),
         ("{{byline}}", html_escape(&byline)),
         ("{{title}}", html_escape(m.title.trim())),
     ] {
@@ -425,6 +426,7 @@ mod tests {
             run: String::new(),
             elapsed_secs: None,
             participants: vec![],
+            run_dir: None,
         };
         let html = render(TEMPLATE, &m, &opts);
         assert!(html.contains("data-shell=\"web\""));

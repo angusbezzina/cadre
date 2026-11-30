@@ -20,6 +20,17 @@ pub struct EmitOpts {
     pub elapsed_secs: Option<u64>,
     /// The participants whose drafts survived, in letter order.
     pub participants: Vec<Who>,
+    /// The run's directory, for when it started; None outside a run.
+    pub run_dir: Option<PathBuf>,
+}
+
+/// The run badge for a page, or nothing outside a run.
+pub fn badge(opts: &EmitOpts) -> String {
+    if opts.run.is_empty() {
+        return String::new();
+    }
+    let when = opts.run_dir.as_deref().and_then(crate::report::run_when);
+    crate::report::badge(&opts.run, when.as_ref(), opts.elapsed_secs, false)
 }
 
 #[derive(Clone, Debug)]

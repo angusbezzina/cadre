@@ -323,6 +323,7 @@ impl Recipe for OnePagerRecipe {
                     run: String::new(),
                     elapsed_secs: None,
                     participants: vec![],
+                    run_dir: None,
                 },
             ),
             Err(_) => serde_json::to_string_pretty(v).unwrap_or_default(),
@@ -460,14 +461,25 @@ fn model_title(w: Option<&Who>) -> String {
         .unwrap_or_default()
 }
 
-fn who_html(opts: &EmitOpts, letter: &str) -> String {
-    let (n, name, w) = who(opts, letter);
-    format!(
-        "<span class=\"who\" data-agent=\"{n}\">{}<span class=\"name\"{}>{}</span></span>",
-        icons::html(&name),
-        model_title(w),
-        html_escape(&name)
-    )
+/// The agents who held a view, as a row of overlapping avatars. Each names
+/// its agent (and model) on hover and to screen readers.
+fn holders_html(opts: &EmitOpts, letters: &[String]) -> String {
+    let items: String = letters
+        .iter()
+        .map(|l| {
+            let (n, name, w) = who(opts, l);
+            let tip = match w.and_then(|w| w.model.as_deref()) {
+                Some(m) => format!("{name} ({m})"),
+                None => name.clone(),
+            };
+            format!(
+                "<li class=\"avatar\" data-agent=\"{n}\" tabindex=\"0\">{}<span class=\"tip\">{}</span></li>",
+                icons::html(&name),
+                html_escape(&tip)
+            )
+        })
+        .collect();
+    format!("<ul class=\"holders\" aria-label=\"Held by\">{items}</ul>")
 }
 
 /// One agent's take on a reason: a one-line row that opens onto its claims.
@@ -527,7 +539,7 @@ fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
 
     let mut s = format!(
-        "<section class=\"why\" id=\"why\"><h2>Why</h2><p class=\"hint\">Under each reason, one line per agent. Open a line to see what that agent argued.</p><ol class=\"reasons\" style=\"--name-w: {}ch\">",
+        "<section class=\"why\" id=\"why\"><h2>Why</h2><ol class=\"reasons\" style=\"--name-w: {}ch\">",
         name_width(opts) + 1
     );
     for r in &p.reasons {
@@ -553,18 +565,17 @@ fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
             "<section class=\"differing\" id=\"differing\"><h2>Differing opinions</h2><ul class=\"views\">",
         );
         for d in &p.differing {
-            let held: Vec<String> = d.by.iter().map(|b| who_html(opts, b)).collect();
             s.push_str(&format!(
-                "<li class=\"view {}\"><p class=\"view-head\"><span class=\"outcome\">{}</span><span class=\"held\"><span class=\"held-by\">held by</span> {}</span></p><p class=\"view-text\">{}</p><p class=\"view-why\">{}</p></li>",
+                "<li class=\"view {}\"><p class=\"view-head\"><span class=\"outcome\">{}</span></p><p class=\"view-text\">{}</p><p class=\"view-why\">{}</p>{}</li>",
                 match d.outcome {
                     Outcome::Overruled => "overruled",
                     Outcome::Partly => "partly",
                     Outcome::Open => "open",
                 },
                 d.outcome.label(),
-                held.join(" "),
                 inline_html(d.view.trim()),
-                inline_html(d.why.trim())
+                inline_html(d.why.trim()),
+                holders_html(opts, &d.by)
             ));
         }
         s.push_str("</ul></section>");
@@ -620,6 +631,7 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
         ("{{agents}}", agents_html(opts)),
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),
+        ("{{badge}}", super::badge(opts)),
         ("{{byline}}", html_escape(&byline(opts))),
     ] {
         out = out.replace(slot, &value);
@@ -679,6 +691,7 @@ mod tests {
                     lead: true,
                 },
             ],
+            run_dir: None,
         }
     }
 

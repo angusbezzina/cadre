@@ -787,6 +787,7 @@ fn cmd_show(
             run: v["run"].as_str().unwrap_or("").to_string(),
             elapsed_secs: None,
             participants,
+            run_dir: Some(dir.clone()),
         };
         let dest = out.unwrap_or_else(|| dir.join("out"));
         std::fs::create_dir_all(&dest)?;
