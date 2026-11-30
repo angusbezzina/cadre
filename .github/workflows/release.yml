@@ -16,45 +16,49 @@ env:
 
 jobs:
   build:
-    name: Build ${{ matrix.target }}
+    name: Build ${{ matrix.name }}
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
+        # Both macOS binaries build on one Apple silicon runner (the Intel one
+        # cross-compiles): Intel macOS runners are scarce, and a job queued
+        # for one was cancelled unstarted, which held the whole release.
         include:
-          - target: x86_64-unknown-linux-gnu
+          - name: x86_64-unknown-linux-gnu
+            targets: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             use_cross: false
-          - target: aarch64-unknown-linux-gnu
+          - name: aarch64-unknown-linux-gnu
+            targets: aarch64-unknown-linux-gnu
             os: ubuntu-latest
             use_cross: true
-          - target: x86_64-apple-darwin
-            os: macos-latest
-            use_cross: false
-          - target: aarch64-apple-darwin
+          - name: macos
+            targets: aarch64-apple-darwin x86_64-apple-darwin
             os: macos-latest
             use_cross: false
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: ${{ matrix.target }}
       - name: Install cross
         if: matrix.use_cross
         run: cargo install cross --git https://github.com/cross-rs/cross
       - name: Build
         run: |
-          if [ "${{ matrix.use_cross }}" = "true" ]; then
-            cross build --release --target ${{ matrix.target }}
-          else
-            cargo build --release --target ${{ matrix.target }}
-          fi
-      - name: Name the binary for its platform
-        run: cp target/${{ matrix.target }}/release/cadre cadre-${{ matrix.target }}
+          for t in ${{ matrix.targets }}; do
+            rustup target add "$t"
+            if [ "${{ matrix.use_cross }}" = "true" ]; then
+              cross build --release --target "$t"
+            else
+              cargo build --release --target "$t"
+            fi
+            mkdir -p out
+            cp "target/$t/release/cadre" "out/cadre-$t"
+          done
       - uses: actions/upload-artifact@v4
         with:
-          name: cadre-${{ matrix.target }}
-          path: cadre-${{ matrix.target }}
+          name: cadre-${{ matrix.name }}
+          path: out/cadre-*
 
   validate:
     name: Check the Linux binary
