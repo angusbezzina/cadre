@@ -296,30 +296,6 @@ fn avatars(people: &[Who]) -> String {
     super::faces(&items, "Made by")
 }
 
-fn agents_html(people: &[Who]) -> String {
-    if people.is_empty() {
-        return String::new();
-    }
-    let mut s = String::from("<ul class=\"agents\">");
-    for (i, w) in people.iter().enumerate() {
-        let name = super::display_name(w);
-        s.push_str(&format!(
-            "<li data-agent=\"{}\">{}<span class=\"name\">{}</span>{}{}</li>",
-            i % 6 + 1,
-            crate::icons::html(&name),
-            html_escape(&name),
-            super::model_html(w),
-            if w.lead {
-                " <span class=\"role\">lead</span>"
-            } else {
-                ""
-            }
-        ));
-    }
-    s.push_str("</ul>");
-    s
-}
-
 pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
     let mut tabs =
         String::from("<div class=\"tabs-row\" role=\"radiogroup\" aria-label=\"Screens\">");
@@ -375,7 +351,7 @@ pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
         ("{{states}}", states),
         ("{{paths}}", paths),
         ("{{notes}}", inline_html(m.notes.trim())),
-        ("{{agents}}", agents_html(&opts.participants)),
+        ("{{agents}}", super::agents_row(&opts.participants)),
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),
         ("{{badge}}", super::badge(opts)),

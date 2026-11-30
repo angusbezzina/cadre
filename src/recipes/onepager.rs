@@ -40,6 +40,7 @@ pub struct Reason {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Perspective {
     /// The participant's letter.
+    #[serde(deserialize_with = "crate::debate::one_letter")]
     pub by: String,
     /// Their take on the point in one line: what a reader sees before opening it.
     pub gist: String,
@@ -55,6 +56,7 @@ pub struct Claim {
 /// One flat item of pre-schema-5 evidence.
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Evidence {
+    #[serde(deserialize_with = "crate::debate::one_letter")]
     pub by: String,
     pub stance: Stance,
     pub says: String,
@@ -114,6 +116,7 @@ pub enum Stance {
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Differing {
+    #[serde(deserialize_with = "crate::debate::letters")]
     pub by: Vec<String>,
     pub view: String,
     pub outcome: Outcome,
@@ -142,7 +145,7 @@ pub struct OnePagerRecipe;
 
 const GUIDANCE: &str = "Content rules:
 - title: a name of two to four words, not a name plus an explanation.
-- question: the question the brief asks, restated as one plain question a reader who never saw the brief understands.
+- question: the question the brief asks, restated as one plain question, at most 25 words, that a reader who never saw the brief understands. The page shows the whole brief beneath it.
 - answer: the topline answer in one or two sentences, at most 40 words; it is set as a headline. It answers the question directly (yes, no, which, how much) and its decisive clause is in **bold**, naming a quantity, a date or a change.
 - reasons: three to five, strongest first. point is one sentence a reader could repeat. perspectives has one entry for each participant who spoke to the point in the drafts and reviews: by is the participant's letter; gist is their take on the point in one line of at most 12 words, which the reader sees before opening the detail; claims lists what they said: stance is supports or dissents, says is the claim in one sentence, quoted or closely paraphrased, with its number or source when it had one. Every reason has at least one supporting claim; include a dissent wherever a participant argued against the point.
 - differing: every view a participant held that the answer does not take. by is the letters that held it, view is the view in one sentence, outcome is overruled, partly (some of it was adopted) or open (still unresolved), and why says in one sentence what decided it. Empty only when every participant agreed throughout.
@@ -216,8 +219,13 @@ impl Recipe for OnePagerRecipe {
         if !(1..=6).contains(&words) {
             f.push(format!("the title has {words} words; use two to four"));
         }
-        if p.question.trim().is_empty() {
+        let asked = p.question.split_whitespace().count();
+        if asked == 0 {
             f.push("the one-pager does not state the question".into());
+        } else if asked > 25 {
+            f.push(format!(
+                "the question has {asked} words; it is one line, so keep it to 25 (the brief shows in full beneath it)"
+            ));
         }
         if p.answer.trim().is_empty() {
             f.push("the one-pager has no answer".into());
@@ -587,30 +595,6 @@ fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
     out
 }
 
-fn agents_html(opts: &EmitOpts) -> String {
-    if opts.participants.is_empty() {
-        return String::new();
-    }
-    let mut s = String::from("<ul class=\"agents\">");
-    for (i, w) in opts.participants.iter().enumerate() {
-        let name = display_name(w);
-        s.push_str(&format!(
-            "<li data-agent=\"{}\">{}<span class=\"name\">{}</span>{}{}</li>",
-            i % 6 + 1,
-            icons::html(&name),
-            html_escape(&name),
-            super::model_html(w),
-            if w.lead {
-                " <span class=\"role\">lead</span>"
-            } else {
-                ""
-            }
-        ));
-    }
-    s.push_str("</ul>");
-    s
-}
-
 fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
     let secs = sections(p, opts);
     let content: String = secs.iter().map(|(_, s)| s.as_str()).collect();
@@ -619,8 +603,9 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
         ("{{content}}", content),
         ("{{title}}", html_escape(p.title.trim())),
         ("{{question}}", inline_html(p.question.trim())),
+        ("{{full_question}}", super::full_question_html(opts)),
         ("{{answer}}", inline_html(p.answer.trim())),
-        ("{{agents}}", agents_html(opts)),
+        ("{{agents}}", super::agents_row(&opts.participants)),
         ("{{date}}", html_escape(&opts.date)),
         ("{{stamp}}", html_escape(&super::stamp(opts))),
         ("{{badge}}", super::badge(opts)),
@@ -643,6 +628,20 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_participant_written_out_in_full_is_read_as_its_letter() {
+        let v: Perspective = serde_json::from_value(serde_json::json!({
+            "by": "participant A", "gist": "g", "claims": []
+        }))
+        .unwrap();
+        assert_eq!(v.by, "A");
+        let d: Differing = serde_json::from_value(serde_json::json!({
+            "by": ["Participant B", "participant C"], "view": "v", "outcome": "overruled", "why": "w"
+        }))
+        .unwrap();
+        assert_eq!(d.by, ["B", "C"]);
+    }
 
     fn sample() -> OnePager {
         serde_json::from_value(serde_json::json!({
@@ -692,6 +691,17 @@ mod tests {
     fn checks_pass_on_a_good_page() {
         let v = serde_json::to_value(sample()).unwrap();
         assert_eq!(OnePagerRecipe.machine_checks(&v), Vec::<String>::new());
+    }
+
+    #[test]
+    fn the_question_is_one_line() {
+        let mut p = sample();
+        p.question = "word ".repeat(30);
+        let v = serde_json::to_value(p).unwrap();
+        assert!(OnePagerRecipe
+            .machine_checks(&v)
+            .iter()
+            .any(|f| f.contains("the question has 30 words")));
     }
 
     #[test]

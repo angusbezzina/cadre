@@ -81,7 +81,24 @@ impl Score {
 }
 
 /// Participant letters, given as a list or as one string ("A, B").
-fn letters<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
+/// A participant's letter as an agent may write it: `A`, `participant A`,
+/// `Participant A` or `and A`.
+pub(crate) fn letter(s: &str) -> String {
+    s.trim()
+        .trim_start_matches("and ")
+        .trim_start_matches("Participant ")
+        .trim_start_matches("participant ")
+        .trim()
+        .to_string()
+}
+
+/// One participant's letter, cleaned as [`letter`] does.
+pub(crate) fn one_letter<'de, D: Deserializer<'de>>(d: D) -> Result<String, D::Error> {
+    Ok(letter(&String::deserialize(d)?))
+}
+
+/// Participants' letters, from a list or one string such as `A, B and C`.
+pub(crate) fn letters<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     #[derive(Deserialize)]
     #[serde(untagged)]
     enum OneOrMany {
@@ -95,13 +112,7 @@ fn letters<'de, D: Deserializer<'de>>(d: D) -> Result<Vec<String>, D::Error> {
     };
     let mut out: Vec<String> = Vec::new();
     for part in raw.iter().flat_map(|s| s.split([',', '&', '/'])) {
-        let l = part
-            .trim()
-            .trim_start_matches("and ")
-            .trim_start_matches("Participant ")
-            .trim_start_matches("participant ")
-            .trim()
-            .to_string();
+        let l = letter(part);
         if !l.is_empty() && !out.contains(&l) {
             out.push(l);
         }

@@ -177,7 +177,7 @@ fn outcome_html(v: &Verdict, people: &People) -> String {
     let fact = |label: &str, value: String| format!("<div><dt>{label}</dt><dd>{value}</dd></div>");
     let agent = |w: &AgentRef| {
         let model = match w.model.as_deref().filter(|m| !w.agent.ends_with(m)) {
-            Some(m) => format!(" <span class=\"model\">{}</span>", html_escape(m)),
+            Some(m) => format!(" <span class=\"model\">({})</span>", html_escape(m)),
             None => String::new(),
         };
         format!("{}{model}", people.html(&w.label))

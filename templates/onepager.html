@@ -50,9 +50,16 @@
   --sheet: oklch(0.962 0.016 85);
   --ink: oklch(0.25 0.018 60);
   --ink-soft: oklch(0.46 0.02 65);
+  --code-ink: oklch(0.42 0.15 315);
+  --code-bg: oklch(0.915 0.035 315);
   /* The answer's block is tinted with this blue-black, on its own blue ground. */
   --ask: oklch(0.44 0.085 250);
   --decided: oklch(0.91 0.05 252);
+  /* How much of the callout colours shows over the page. */
+  --wash: 45%;
+  /* The run badge: a yellow stamp. */
+  --stamp: oklch(0.92 0.085 95);
+  --stamp-edge: oklch(0.76 0.13 88);
   /* The next step's callout: the same shape as the answer's, in orange. */
   --act: oklch(0.56 0.15 50);
   --acting: oklch(0.92 0.06 62);
@@ -90,10 +97,15 @@
     --sheet: oklch(0.225 0.012 70);
     --ink: oklch(0.95 0.012 85);
     --ink-soft: oklch(0.76 0.018 80);
+    --code-ink: oklch(0.88 0.08 315);
+    --code-bg: oklch(0.36 0.07 315);
     --ask: oklch(0.80 0.075 245);
-    --decided: oklch(0.41 0.095 258);
+    --decided: oklch(0.43 0.10 258);
+    --wash: 88%;
+    --stamp: oklch(0.42 0.075 88);
+    --stamp-edge: oklch(0.62 0.11 88);
     --act: oklch(0.80 0.12 60);
-    --acting: oklch(0.40 0.085 50);
+    --acting: oklch(0.43 0.095 52);
     --for: oklch(0.81 0.13 155);
     --against: oklch(0.76 0.14 28);
     --mixed: oklch(0.83 0.13 75);
@@ -115,10 +127,15 @@
     --sheet: oklch(0.225 0.012 70);
     --ink: oklch(0.95 0.012 85);
     --ink-soft: oklch(0.76 0.018 80);
+    --code-ink: oklch(0.88 0.08 315);
+    --code-bg: oklch(0.36 0.07 315);
     --ask: oklch(0.80 0.075 245);
-    --decided: oklch(0.41 0.095 258);
+    --decided: oklch(0.43 0.10 258);
+    --wash: 88%;
+    --stamp: oklch(0.42 0.075 88);
+    --stamp-edge: oklch(0.62 0.11 88);
     --act: oklch(0.80 0.12 60);
-    --acting: oklch(0.40 0.085 50);
+    --acting: oklch(0.43 0.095 52);
     --for: oklch(0.81 0.13 155);
     --against: oklch(0.76 0.14 28);
     --mixed: oklch(0.83 0.13 75);
@@ -148,7 +165,20 @@ body {
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 a:hover { text-decoration-thickness: 2px; }
-code { font: 0.9em var(--font-code); }
+/* Inline code: a solid chip in its own ink and ground, the same on the page
+   and inside the blue and orange callouts. */
+code {
+  font: 0.86em/1 var(--font-code);
+  font-weight: 500;
+  color: var(--code-ink);
+  padding: 0.14em 0.36em;
+  border-radius: 0.3em;
+  background: var(--code-bg);
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+pre code { padding: 0; background: none; color: inherit; font-size: 1em; line-height: inherit; }
 h1, h2, p, ol, ul { margin: 0; }
 ol, ul { padding: 0; list-style: none; }
 
@@ -177,7 +207,23 @@ ol, ul { padding: 0; list-style: none; }
 .agents { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; }
 .agents li { display: inline-flex; align-items: center; gap: 0.4rem; }
 .agents .name { color: var(--ink); font-weight: 600; }
-.agents .role { font-weight: 600; }
+.agents .model { font-style: italic; }
+/* The lead's crown, saying "Lead" beside it on hover or focus. */
+.lead-icon { position: relative; display: inline-flex; }
+.lead-mark {
+  position: absolute;
+  top: -0.55rem;
+  right: -0.55rem;
+  display: inline-flex;
+  color: var(--act);
+  /* A halo in the page colour keeps the crown clear of the logo under it. */
+  filter: drop-shadow(0 0 1px var(--sheet)) drop-shadow(0 0 1px var(--sheet));
+  cursor: default;
+}
+.lead-mark svg { display: block; width: 0.78rem; height: 0.78rem; stroke-width: 2.4; }
+.lead-mark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.agents li:has(.lead-icon) { margin-right: 0.15rem; }
+.agents .lead-icon + .name { margin-left: 0.2rem; }
 /* The run badge: when the run started, in the reader's own time. */
 .run {
   margin-left: auto;
@@ -185,9 +231,9 @@ ol, ul { padding: 0; list-style: none; }
   align-items: center;
   gap: 0.3rem;
   padding: 0.2rem 0.7rem;
-  border: 1px solid color-mix(in oklab, var(--ask) 45%, var(--decided));
+  border: 1px solid var(--stamp-edge);
   border-radius: 999px;
-  background: var(--decided);
+  background: var(--stamp);
   color: var(--ink);
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -254,6 +300,16 @@ ol, ul { padding: 0; list-style: none; }
   color: var(--ink);
 }
 .board > section > .asked { font-weight: 700; max-width: 50ch; text-wrap: balance; }
+/* The brief as asked, behind the one-line question. */
+.full-question { margin-top: 0.55rem; }
+.full-question > summary { cursor: pointer; font: 600 var(--size-small)/1.3 var(--font-ui); color: var(--ink-soft); transition: color 0.15s ease; }
+.full-question > summary:hover { color: var(--ink); }
+.full-question > summary:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: 3px; }
+.full-question .when-open, .full-question[open] .when-closed { display: none; }
+.full-question[open] .when-open { display: inline; }
+.full-question > .question { margin-top: 0.6rem; max-width: 66ch; white-space: pre-line; color: var(--ink-soft); text-wrap: pretty; }
+.full-question > .question strong { color: var(--ink); }
+@media print { .full-question > summary { display: none; } .full-question::details-content { content-visibility: visible; } }
 /* The answer is its own row: tinted, edged, and faintly glowing. It bleeds
    past the column edges by its padding, so its name still lines up with the
    other regions' names. */
@@ -261,10 +317,11 @@ ol, ul { padding: 0; list-style: none; }
   position: relative;
   margin: 2rem calc(-1 * var(--bleed)) 0;
   padding: 1.6rem calc(var(--bleed) - 1px) 1.55rem;
-  border: 1px solid color-mix(in oklab, var(--ask) 60%, var(--decided));
+  /* A soft wash of the answer's blue over the page, not a solid block. */
+  border: 1px solid color-mix(in oklab, var(--ask) 28%, var(--sheet));
   border-radius: 10px;
-  background: var(--decided);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ask) 5%, transparent), 0 16px 36px -24px color-mix(in oklab, var(--ask) 75%, transparent);
+  background: color-mix(in oklab, var(--decided) var(--wash), var(--sheet));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ask) 3%, transparent), 0 16px 36px -26px color-mix(in oklab, var(--ask) 45%, transparent);
 }
 /* The glow breathes, slowly; it lives on its own layer so only opacity moves. */
 .board > section#decision::after {
@@ -272,7 +329,7 @@ ol, ul { padding: 0; list-style: none; }
   position: absolute;
   inset: -1px;
   border-radius: inherit;
-  box-shadow: 0 0 28px 2px color-mix(in oklab, var(--ask) 40%, transparent);
+  box-shadow: 0 0 28px 2px color-mix(in oklab, var(--ask) 28%, transparent);
   opacity: 0.4;
   pointer-events: none;
 }
@@ -282,10 +339,10 @@ ol, ul { padding: 0; list-style: none; }
 .board > section#next {
   margin: 2.25rem calc(-1 * var(--bleed)) 0;
   padding: 1.45rem calc(var(--bleed) - 1px) 1.4rem;
-  border: 1px solid color-mix(in oklab, var(--act) 55%, var(--acting));
+  border: 1px solid color-mix(in oklab, var(--act) 28%, var(--sheet));
   border-radius: 10px;
-  background: var(--acting);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--act) 6%, transparent), 0 16px 36px -24px color-mix(in oklab, var(--act) 70%, transparent);
+  background: color-mix(in oklab, var(--acting) var(--wash), var(--sheet));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--act) 3%, transparent), 0 16px 36px -26px color-mix(in oklab, var(--act) 40%, transparent);
 }
 .board > section > .decision { font-weight: 750; max-width: 44ch; text-wrap: pretty; }
 .decision strong { font-weight: 800; }
@@ -365,7 +422,7 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
 .face:hover, .face:focus-visible { transform: translateY(-2px); z-index: 2; }
 .face:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* The agent's name, beside its avatar on hover or focus; read by screen readers always. */
-.face .tip {
+.face .tip, .lead-mark .tip {
   position: absolute;
   top: 50%;
   left: calc(100% + 0.5rem);
@@ -380,7 +437,7 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
   opacity: 0;
   transition: opacity 0.15s ease, translate 0.2s var(--ease-settle);
 }
-.face .tip::after {
+.face .tip::after, .lead-mark .tip::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -389,7 +446,12 @@ summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent)
   border: 0.3rem solid transparent;
   border-right-color: var(--ink);
 }
-.face:hover .tip, .face:focus-visible .tip { opacity: 1; translate: 0 -50%; }
+.face:hover .tip, .face:focus-visible .tip,
+.lead-mark:hover .tip, .lead-mark:focus-visible .tip { opacity: 1; translate: 0 -50%; }
+/* The crown's tip sits above it, so it never covers the agent's name. */
+.lead-mark .tip { top: auto; left: 50%; bottom: calc(100% + 0.45rem); translate: -50% 0.2rem; }
+.lead-mark .tip::after { top: 100%; right: auto; left: 50%; margin: 0 0 0 -0.3rem; border-right-color: transparent; border-top-color: var(--ink); }
+.lead-mark:hover .tip, .lead-mark:focus-visible .tip { translate: -50% 0; }
 .face .agent-icon { --icon: 1.25rem; }
 .view-text { font-weight: 600; text-wrap: pretty; }
 .view-why { color: var(--ink-soft); text-wrap: pretty; }
@@ -494,6 +556,7 @@ details[open] > :not(summary) { animation: rise 0.35s var(--ease-settle); }
   <section id="question">
     <h2>Question</h2>
     <p class="asked">{{question}}</p>
+    {{full_question}}
   </section>
   <section id="decision">
     <h2>Answer</h2>

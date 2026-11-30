@@ -52,10 +52,17 @@
   --sheet: oklch(0.962 0.016 85);
   --ink: oklch(0.25 0.018 60);
   --ink-soft: oklch(0.46 0.02 65);
+  --code-ink: oklch(0.42 0.15 315);
+  --code-bg: oklch(0.915 0.035 315);
   /* The answer's block is tinted with this blue-black. */
   --ask: oklch(0.44 0.085 250);
   /* The decision row's own ground: plainly blue, with the text on it in ink. */
   --decided: oklch(0.91 0.05 252);
+  /* How much of the callout colours shows over the page. */
+  --wash: 45%;
+  /* The run badge: a yellow stamp. */
+  --stamp: oklch(0.92 0.085 95);
+  --stamp-edge: oklch(0.76 0.13 88);
   /* A counterargument that was answered, and one still open. */
   --answered: oklch(0.47 0.12 155);
   --open: oklch(0.55 0.14 60);
@@ -90,8 +97,13 @@
     --sheet-edge: inset 0 1px 0 oklch(1 0 0 / 0.07), 0 0 0 1px oklch(0.4 0.01 160 / 0.6);
     --ink: oklch(0.95 0.012 85);
     --ink-soft: oklch(0.76 0.018 80);
+    --code-ink: oklch(0.88 0.08 315);
+    --code-bg: oklch(0.36 0.07 315);
     --ask: oklch(0.80 0.075 245);
-    --decided: oklch(0.41 0.095 258);
+    --decided: oklch(0.43 0.10 258);
+    --wash: 88%;
+    --stamp: oklch(0.42 0.075 88);
+    --stamp-edge: oklch(0.62 0.11 88);
     --answered: oklch(0.81 0.13 155);
     --open: oklch(0.83 0.13 75);
     --rule: oklch(0.55 0.028 72);
@@ -113,8 +125,13 @@
     --sheet-edge: inset 0 1px 0 oklch(1 0 0 / 0.07), 0 0 0 1px oklch(0.4 0.01 160 / 0.6);
     --ink: oklch(0.95 0.012 85);
     --ink-soft: oklch(0.76 0.018 80);
+    --code-ink: oklch(0.88 0.08 315);
+    --code-bg: oklch(0.36 0.07 315);
     --ask: oklch(0.80 0.075 245);
-    --decided: oklch(0.41 0.095 258);
+    --decided: oklch(0.43 0.10 258);
+    --wash: 88%;
+    --stamp: oklch(0.42 0.075 88);
+    --stamp-edge: oklch(0.62 0.11 88);
     --answered: oklch(0.81 0.13 155);
     --open: oklch(0.83 0.13 75);
     --rule: oklch(0.55 0.028 72);
@@ -143,7 +160,20 @@ body {
 :focus-visible { outline: 2px solid var(--focus); outline-offset: 3px; border-radius: 2px; }
 a { color: inherit; text-decoration-thickness: 1px; text-underline-offset: 0.2em; }
 a:hover { text-decoration-thickness: 2px; }
-code { font: 0.9em var(--font-code); }
+/* Inline code: a solid chip in its own ink and ground, the same on the page
+   and inside the blue and orange callouts. */
+code {
+  font: 0.86em/1 var(--font-code);
+  font-weight: 500;
+  color: var(--code-ink);
+  padding: 0.14em 0.36em;
+  border-radius: 0.3em;
+  background: var(--code-bg);
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+pre code { padding: 0; background: none; color: inherit; font-size: 1em; line-height: inherit; }
 h1, h2, p, ol, ul { margin: 0; }
 ol, ul { padding: 0; list-style: none; }
 
@@ -165,7 +195,7 @@ ol, ul { padding: 0; list-style: none; }
   align-items: center;
   gap: 0.5rem 1.75rem;
   padding-block: 1.5rem 1.25rem;
-  font-size: var(--size-small);
+  font: var(--size-small)/1.4 var(--font-ui);
   color: var(--ink-soft);
 }
 .strip h1 { flex: 1 1 calc(100% - 7.5rem); font: 750 var(--size-lead)/1.25 var(--font-display); color: var(--ink); text-wrap: pretty; }
@@ -176,6 +206,7 @@ ol, ul { padding: 0; list-style: none; }
 .agent-icon svg { display: block; width: 100%; height: 100%; }
 .agent-icon.mark { color: var(--ink); }
 .agents .name { color: var(--ink); font-weight: 600; }
+.agents .model { font-style: italic; }
 /* The run badge: when the debate ran, and a way to run it again. */
 .run {
   margin-left: auto;
@@ -183,9 +214,9 @@ ol, ul { padding: 0; list-style: none; }
   align-items: center;
   gap: 0.3rem;
   padding: 0.2rem 0.7rem;
-  border: 1px solid color-mix(in oklab, var(--ask) 45%, var(--decided));
+  border: 1px solid var(--stamp-edge);
   border-radius: 999px;
-  background: var(--decided);
+  background: var(--stamp);
   color: var(--ink);
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -205,7 +236,7 @@ ol, ul { padding: 0; list-style: none; }
   cursor: pointer;
   transition: background-color 0.2s var(--ease-settle), color 0.2s ease;
 }
-.rerun:hover { background: color-mix(in oklab, var(--ask) 20%, transparent); color: var(--ink); }
+.rerun:hover { background: color-mix(in oklab, var(--stamp-edge, var(--ask)) 35%, transparent); color: var(--ink); }
 .rerun svg { width: 0.95rem; height: 0.95rem; transition: transform 0.5s var(--ease-settle); }
 .rerun:hover svg { transform: rotate(200deg); }
 .rerun[hidden] { display: none; }
@@ -383,10 +414,11 @@ ol, ul { padding: 0; list-style: none; }
   position: relative;
   margin: 2rem calc(-1 * var(--bleed)) 0;
   padding: 1.6rem calc(var(--bleed) - 1px) 1.55rem;
-  border: 1px solid color-mix(in oklab, var(--ask) 60%, var(--decided));
+  /* A soft wash of the answer's blue over the page, not a solid block. */
+  border: 1px solid color-mix(in oklab, var(--ask) 28%, var(--sheet));
   border-radius: 10px;
-  background: var(--decided);
-  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ask) 5%, transparent), 0 16px 36px -24px color-mix(in oklab, var(--ask) 75%, transparent);
+  background: color-mix(in oklab, var(--decided) var(--wash), var(--sheet));
+  box-shadow: 0 0 0 4px color-mix(in oklab, var(--ask) 3%, transparent), 0 16px 36px -26px color-mix(in oklab, var(--ask) 45%, transparent);
 }
 /* The glow breathes, slowly; it lives on its own layer so only opacity moves. */
 .board > section#decision::after {
@@ -394,7 +426,7 @@ ol, ul { padding: 0; list-style: none; }
   position: absolute;
   inset: -1px;
   border-radius: inherit;
-  box-shadow: 0 0 28px 2px color-mix(in oklab, var(--ask) 40%, transparent);
+  box-shadow: 0 0 28px 2px color-mix(in oklab, var(--ask) 28%, transparent);
   opacity: 0.4;
   pointer-events: none;
 }
@@ -419,8 +451,9 @@ ol, ul { padding: 0; list-style: none; }
 }
 .outcome-line dd { margin: 0; font-size: 0.95rem; color: var(--ink); }
 .outcome-line dd strong { font-weight: 650; }
-.outcome-line .who { font-weight: 650; display: inline-flex; align-items: center; gap: 0.4rem; vertical-align: -0.05em; margin-right: 0.35rem; }
+.outcome-line .who { font-weight: 650; display: inline-flex; align-items: center; gap: 0.4rem; vertical-align: -0.05em; }
 .outcome-line .model, .outcome-line .of { color: color-mix(in oklab, var(--ink) 68%, var(--decided)); }
+.outcome-line .model { font-style: italic; }
 .toc { margin-top: 0.9rem; }
 .toc { display: flex; flex-wrap: wrap; gap: 0.25rem 1.25rem; font-size: var(--size-small); }
 .toc a { color: var(--ink-soft); }

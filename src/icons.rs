@@ -64,6 +64,9 @@ const BOT: &str = r#"<svg width="18" height="18" viewBox="0 0 24 24" fill="none"
 /// Lucide `chevron-down`, for disclosure rows (same licence as `BOT`).
 pub const CHEVRON: &str = r#"<svg class="chev" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>"#;
 
+/// Lucide `crown`, beside the lead agent (same licence as `BOT`).
+pub const CROWN: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/></svg>"#;
+
 /// The mark for an agent name such as `claude`, `codex:gpt-5` or `ollama:qwen3`.
 fn mark(agent: &str) -> Option<&'static str> {
     let base = agent.split(':').next().unwrap_or(agent).trim();

@@ -44,6 +44,42 @@ fn rerun_data(opts: &EmitOpts) -> Option<serde_json::Value> {
     }
 }
 
+/// The brief the run was given, read from its run.json. None outside a
+/// collab run.
+fn run_brief(opts: &EmitOpts) -> Option<String> {
+    let dir = opts.run_dir.as_deref()?;
+    let run: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).ok()?).ok()?;
+    run["inputs"]["brief"]
+        .as_str()
+        .map(str::trim)
+        .filter(|b| !b.is_empty())
+        .map(String::from)
+}
+
+/// The brief as asked, behind a disclosure under the page's one-line
+/// question; nothing outside a run. Its lines keep their breaks, and a
+/// Markdown heading shows as a bold line.
+pub fn full_question_html(opts: &EmitOpts) -> String {
+    let Some(brief) = run_brief(opts) else {
+        return String::new();
+    };
+    let body: Vec<String> = brief
+        .lines()
+        .map(|l| match l.trim_start().strip_prefix('#') {
+            Some(h) => format!(
+                "<strong>{}</strong>",
+                crate::util::inline_html(h.trim_start_matches('#').trim())
+            ),
+            None => crate::util::inline_html(l),
+        })
+        .collect();
+    format!(
+        "<details class=\"full-question\"><summary><span class=\"when-closed\">Show the full brief</span><span class=\"when-open\">Hide the full brief</span></summary><p class=\"question\">{}</p></details>",
+        body.join("\n")
+    )
+}
+
 /// The run badge for a page, with its re-run button when the run can be
 /// re-run; nothing outside a run.
 pub fn badge(opts: &EmitOpts) -> String {
@@ -131,11 +167,44 @@ pub fn model_html(w: &Who) -> String {
     match w.model.as_deref() {
         Some(m) if display_name(w).ends_with(m) => String::new(),
         Some(m) => format!(
-            " <span class=\"model\">{}</span>",
+            " <span class=\"model\">({})</span>",
             crate::util::html_escape(m)
         ),
-        None => " <span class=\"model\" title=\"The agent did not report which model answered\">default model</span>".into(),
+        None => " <span class=\"model\" title=\"The agent did not report which model answered\">(default model)</span>".into(),
     }
+}
+
+/// The page's row of agents: the lead first, its logo badged with a crown
+/// that says "Lead" on hover or focus, then the rest in panel order. Each keeps its
+/// panel colour.
+pub fn agents_row(people: &[Who]) -> String {
+    if people.is_empty() {
+        return String::new();
+    }
+    let mut order: Vec<(usize, &Who)> = people.iter().enumerate().collect();
+    order.sort_by_key(|(_, w)| !w.lead);
+    let mut s = String::from("<ul class=\"agents\">");
+    for (i, w) in order {
+        let name = display_name(w);
+        let icon = crate::icons::html(&name);
+        // The lead's logo wears a crown in a bubble at its top right.
+        let icon = if w.lead {
+            format!(
+                "<span class=\"lead-icon\">{icon}<span class=\"lead-mark\" tabindex=\"0\" aria-label=\"Lead\">{}<span class=\"tip\" aria-hidden=\"true\">Lead</span></span></span>",
+                crate::icons::CROWN
+            )
+        } else {
+            icon
+        };
+        s.push_str(&format!(
+            "<li data-agent=\"{}\">{icon}<span class=\"name\">{}</span>{}</li>",
+            i % 6 + 1,
+            crate::util::html_escape(&name),
+            model_html(w),
+        ));
+    }
+    s.push_str("</ul>");
+    s
 }
 
 pub trait Recipe: Sync {

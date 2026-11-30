@@ -49,8 +49,13 @@
   --sheet: oklch(0.962 0.016 85);
   --ink: oklch(0.25 0.018 60);
   --ink-soft: oklch(0.46 0.02 65);
+  --code-ink: oklch(0.42 0.15 315);
+  --code-bg: oklch(0.915 0.035 315);
   --ask: oklch(0.44 0.085 250);
   --decided: oklch(0.91 0.05 252);
+  /* The run badge: a yellow stamp. */
+  --stamp: oklch(0.92 0.085 95);
+  --stamp-edge: oklch(0.76 0.13 88);
   --act: oklch(0.56 0.15 50);
   --acting: oklch(0.92 0.06 62);
   --against: oklch(0.52 0.17 28);
@@ -87,8 +92,12 @@
     --sheet: oklch(0.225 0.012 70);
     --ink: oklch(0.95 0.012 85);
     --ink-soft: oklch(0.76 0.018 80);
+    --code-ink: oklch(0.88 0.08 315);
+    --code-bg: oklch(0.36 0.07 315);
     --ask: oklch(0.80 0.075 245);
     --decided: oklch(0.41 0.095 258);
+    --stamp: oklch(0.42 0.075 88);
+    --stamp-edge: oklch(0.62 0.11 88);
     --act: oklch(0.80 0.12 60);
     --acting: oklch(0.40 0.085 50);
     --against: oklch(0.76 0.14 28);
@@ -120,8 +129,12 @@
     --sheet: oklch(0.225 0.012 70);
     --ink: oklch(0.95 0.012 85);
     --ink-soft: oklch(0.76 0.018 80);
+    --code-ink: oklch(0.88 0.08 315);
+    --code-bg: oklch(0.36 0.07 315);
     --ask: oklch(0.80 0.075 245);
     --decided: oklch(0.41 0.095 258);
+    --stamp: oklch(0.42 0.075 88);
+    --stamp-edge: oklch(0.62 0.11 88);
     --act: oklch(0.80 0.12 60);
     --acting: oklch(0.40 0.085 50);
     --against: oklch(0.76 0.14 28);
@@ -177,7 +190,36 @@ ul { padding: 0; list-style: none; }
 .agent-icon svg { display: block; width: 100%; height: 100%; }
 .agent-icon.mark { color: var(--ink); }
 .agents .name { color: var(--ink); font-weight: 600; }
-.agents .role { font-weight: 600; }
+.agents .model { font-style: italic; }
+/* Inline code in the page's own notes: a solid chip in its own ink, as on
+   the one-pager. The mock's own kit styles anything inside the mock. */
+.note code, .strip code {
+  font: 0.86em/1 var(--font-code);
+  font-weight: 500;
+  color: var(--code-ink);
+  padding: 0.14em 0.36em;
+  border-radius: 0.3em;
+  background: var(--code-bg);
+  overflow-wrap: anywhere;
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+/* The lead's crown, saying "Lead" beside it on hover or focus. */
+.lead-icon { position: relative; display: inline-flex; }
+.lead-mark {
+  position: absolute;
+  top: -0.55rem;
+  right: -0.55rem;
+  display: inline-flex;
+  color: var(--act);
+  /* A halo in the page colour keeps the crown clear of the logo under it. */
+  filter: drop-shadow(0 0 1px var(--sheet)) drop-shadow(0 0 1px var(--sheet));
+  cursor: default;
+}
+.lead-mark svg { display: block; width: 0.78rem; height: 0.78rem; stroke-width: 2.4; }
+.lead-mark:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
+.agents li:has(.lead-icon) { margin-right: 0.15rem; }
+.agents .lead-icon + .name { margin-left: 0.2rem; }
 /* The run badge: when the run started, in the reader's own time. */
 .run {
   margin-left: auto;
@@ -185,9 +227,9 @@ ul { padding: 0; list-style: none; }
   align-items: center;
   gap: 0.3rem;
   padding: 0.2rem 0.7rem;
-  border: 1px solid color-mix(in oklab, var(--ask) 45%, var(--decided));
+  border: 1px solid var(--stamp-edge);
   border-radius: 999px;
-  background: var(--decided);
+  background: var(--stamp);
   color: var(--ink);
   font-family: var(--font-ui);
   font-variant-numeric: tabular-nums;
@@ -271,7 +313,7 @@ ul { padding: 0; list-style: none; }
 .face:hover, .face:focus-visible { transform: translateY(-2px); z-index: 2; }
 .face:focus-visible { outline: 2px solid var(--focus); outline-offset: 1px; }
 /* The agent's name, beside its avatar on hover or focus; read by screen readers always. */
-.face .tip {
+.face .tip, .lead-mark .tip {
   position: absolute;
   top: 50%;
   left: calc(100% + 0.5rem);
@@ -286,7 +328,7 @@ ul { padding: 0; list-style: none; }
   opacity: 0;
   transition: opacity 0.15s ease, translate 0.2s var(--ease-settle);
 }
-.face .tip::after {
+.face .tip::after, .lead-mark .tip::after {
   content: "";
   position: absolute;
   top: 50%;
@@ -295,7 +337,12 @@ ul { padding: 0; list-style: none; }
   border: 0.3rem solid transparent;
   border-right-color: var(--ink);
 }
-.face:hover .tip, .face:focus-visible .tip { opacity: 1; translate: 0 -50%; }
+.face:hover .tip, .face:focus-visible .tip,
+.lead-mark:hover .tip, .lead-mark:focus-visible .tip { opacity: 1; translate: 0 -50%; }
+/* The crown's tip sits above it, so it never covers the agent's name. */
+.lead-mark .tip { top: auto; left: 50%; bottom: calc(100% + 0.45rem); translate: -50% 0.2rem; }
+.lead-mark .tip::after { top: 100%; right: auto; left: 50%; margin: 0 0 0 -0.3rem; border-right-color: transparent; border-top-color: var(--ink); }
+.lead-mark:hover .tip, .lead-mark:focus-visible .tip { translate: -50% 0; }
 .face .agent-icon { --icon: 1.25rem; }
 
 /* Only the chosen screen, its path and its note show. */

@@ -15,7 +15,7 @@
   cursor: pointer;
   transition: background-color 0.2s var(--ease-settle), color 0.2s ease;
 }
-.rerun:hover { background: color-mix(in oklab, var(--ask) 20%, transparent); color: var(--ink); }
+.rerun:hover { background: color-mix(in oklab, var(--stamp-edge, var(--ask)) 35%, transparent); color: var(--ink); }
 .rerun svg { width: 0.95rem; height: 0.95rem; transition: transform 0.5s var(--ease-settle); }
 .rerun:hover svg { transform: rotate(200deg); }
 .rerun[hidden] { display: none; }
