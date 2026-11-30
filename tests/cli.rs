@@ -94,7 +94,7 @@ fn debate_names_the_winner_and_its_model() {
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 4));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 5));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
@@ -594,9 +594,9 @@ fn onepager() -> Value {
         "question": "Should we move sign-in to passkeys?",
         "answer": "Yes: **sign-in time falls from 34 s to 6 s**.",
         "reasons": [
-            {"point": "Faster.", "evidence": [{"by": "A", "stance": "supports", "says": "**6 s** median."}]},
-            {"point": "Fewer resets.", "evidence": [{"by": "B", "stance": "supports", "says": "Resets fall **80%**."}, {"by": "C", "stance": "dissents", "says": "Device loss adds support."}]},
-            {"point": "Wide support.", "evidence": [{"by": "C", "stance": "supports", "says": "Every major browser."}]}
+            {"point": "Faster.", "perspectives": [{"by": "A", "gist": "Median sign-in drops to 6 s.", "claims": [{"stance": "supports", "says": "**6 s** median."}]}]},
+            {"point": "Fewer resets.", "perspectives": [{"by": "B", "gist": "Password resets fall sharply.", "claims": [{"stance": "supports", "says": "Resets fall **80%**."}]}, {"by": "C", "gist": "Device loss brings new support work.", "claims": [{"stance": "dissents", "says": "Device loss adds support."}]}]},
+            {"point": "Wide support.", "perspectives": [{"by": "C", "gist": "Every major browser has it.", "claims": [{"stance": "supports", "says": "Every major browser."}]}]}
         ],
         "differing": [{"by": ["C"], "view": "Keep passwords a year.", "outcome": "overruled", "why": "Two systems cost more."}],
         "next_step": "No decision needed: for information."
@@ -645,7 +645,8 @@ fn onepager_renders_markdown_html_and_a_user_template() {
     let md = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
     assert!(md.starts_with("# Passkeys For Sign-in"));
     assert!(md.contains("## Differing opinions"));
-    assert!(md.contains("dissents:*"));
+    assert!(md.contains(", against: Device loss brings new support work."));
+    assert!(md.contains("     - Against: Device loss adds support."));
     assert_eq!(v["provenance"][0]["from"][0], "c1:c1-model");
     assert!(v["remaining_failures"].as_array().unwrap().is_empty());
 
@@ -660,6 +661,7 @@ fn onepager_renders_markdown_html_and_a_user_template() {
     );
     let html = std::fs::read_to_string(env.dir.join("work/html/onepager.html")).unwrap();
     assert!(html.contains("<strong>sign-in time falls from 34 s to 6 s</strong>"));
+    assert!(html.contains("<details class=\"perspective\"") && html.contains("agent-icon"));
 
     let t = env.dir.join("t.html");
     std::fs::write(&t, "<html><head><title>{{title}}</title></head><body class=mine>{{answer}}{{section:why}}</body></html>").unwrap();

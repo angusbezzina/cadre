@@ -5,6 +5,7 @@ mod debate;
 mod discover;
 mod engine;
 mod exit;
+mod icons;
 mod limits;
 mod prime;
 mod recipes;

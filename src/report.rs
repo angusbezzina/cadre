@@ -63,7 +63,7 @@ impl People {
         }
     }
 
-    /// The agent's swatch and name. Its letter shows only on transcript
+    /// The agent's icon and name. Its letter shows only on transcript
     /// turns, where the agents' own text refers to "participant B".
     fn html(&self, letter: &str) -> String {
         let (n, name, _) = self.get(letter);
@@ -83,7 +83,8 @@ fn who_span(n: usize, name: &str, letter: &str) -> String {
         format!(" <span class=\"letter\">{}</span>", html_escape(letter))
     };
     format!(
-        "<span class=\"who\"{attr}><span class=\"swatch\"></span>{}{badge}</span>",
+        "<span class=\"who\"{attr}>{}{}{badge}</span>",
+        crate::icons::html(name),
         html_escape(name)
     )
 }
@@ -625,8 +626,9 @@ fn agents_html(people: &People) -> String {
     let mut s = String::from("<ul class=\"agents\">");
     for (i, w) in people.who.iter().enumerate() {
         s.push_str(&format!(
-            "<li data-agent=\"{}\"><span class=\"swatch\"></span><span class=\"name\">{}</span>{}</li>",
+            "<li data-agent=\"{}\">{}<span class=\"name\">{}</span>{}</li>",
             i % 6 + 1,
+            crate::icons::html(&display_name(w)),
             html_escape(&display_name(w)),
             w.model
                 .as_deref()

@@ -280,8 +280,9 @@ fn agents_html(people: &[Who]) -> String {
     for (i, w) in people.iter().enumerate() {
         let name = super::display_name(w);
         s.push_str(&format!(
-            "<li data-agent=\"{}\"><span class=\"swatch\"></span><span class=\"name\">{}</span>{}{}</li>",
-            i + 1,
+            "<li data-agent=\"{}\">{}<span class=\"name\">{}</span>{}{}</li>",
+            i % 6 + 1,
+            crate::icons::html(&name),
             html_escape(&name),
             w.model
                 .as_deref()

@@ -5,6 +5,7 @@
 
 use super::{display_name, EmitOpts, Recipe, Who};
 use crate::config::Format;
+use crate::icons;
 use crate::schema::{arr, en, obj, s};
 use crate::util::{html_escape, inline_html};
 use anyhow::{Context, Result};
@@ -28,16 +29,80 @@ pub struct OnePager {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Reason {
     pub point: String,
+    /// Each participant's take on the point, one entry per participant.
     #[serde(default)]
+    pub perspectives: Vec<Perspective>,
+    /// Content written before schema 5 kept evidence flat. Read, never written.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub evidence: Vec<Evidence>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
-pub struct Evidence {
+pub struct Perspective {
     /// The participant's letter.
+    pub by: String,
+    /// Their take on the point in one line: what a reader sees before opening it.
+    pub gist: String,
+    pub claims: Vec<Claim>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Claim {
+    pub stance: Stance,
+    pub says: String,
+}
+
+/// One flat item of pre-schema-5 evidence.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+pub struct Evidence {
     pub by: String,
     pub stance: Stance,
     pub says: String,
+}
+
+impl Reason {
+    /// The perspectives, with older flat evidence grouped by participant (no gist).
+    pub fn views(&self) -> Vec<Perspective> {
+        if !self.perspectives.is_empty() {
+            return self.perspectives.clone();
+        }
+        let mut out: Vec<Perspective> = Vec::new();
+        for e in &self.evidence {
+            let c = Claim {
+                stance: e.stance,
+                says: e.says.clone(),
+            };
+            match out.iter_mut().find(|p| p.by.trim() == e.by.trim()) {
+                Some(p) => p.claims.push(c),
+                None => out.push(Perspective {
+                    by: e.by.clone(),
+                    gist: String::new(),
+                    claims: vec![c],
+                }),
+            }
+        }
+        out
+    }
+}
+
+/// Where a participant comes down on a point, from its claims.
+fn lean(claims: &[Claim]) -> (&'static str, &'static str) {
+    let pro = claims.iter().any(|c| c.stance == Stance::Supports);
+    let con = claims.iter().any(|c| c.stance == Stance::Dissents);
+    match (pro, con) {
+        (true, true) => ("mixed", "Mixed"),
+        (false, true) => ("against", "Against"),
+        _ => ("for", "For"),
+    }
+}
+
+impl Stance {
+    fn label(self) -> &'static str {
+        match self {
+            Stance::Supports => "For",
+            Stance::Dissents => "Against",
+        }
+    }
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
@@ -79,7 +144,7 @@ const GUIDANCE: &str = "Content rules:
 - title: a name of two to four words, not a name plus an explanation.
 - question: the question the brief asks, restated as one plain question a reader who never saw the brief understands.
 - answer: the topline answer in one or two sentences, at most 40 words; it is set as a headline. It answers the question directly (yes, no, which, how much) and its decisive clause is in **bold**, naming a quantity, a date or a change.
-- reasons: three to five, strongest first. point is one sentence a reader could repeat. evidence lists what the participants said about that point in the drafts and reviews: by is the participant's letter, stance is supports or dissents, says is the claim in one sentence, quoted or closely paraphrased, with its number or source when it had one. Every reason has at least one supporting item; include a dissent wherever a participant argued against the point.
+- reasons: three to five, strongest first. point is one sentence a reader could repeat. perspectives has one entry for each participant who spoke to the point in the drafts and reviews: by is the participant's letter; gist is their take on the point in one line of at most 12 words, which the reader sees before opening the detail; claims lists what they said: stance is supports or dissents, says is the claim in one sentence, quoted or closely paraphrased, with its number or source when it had one. Every reason has at least one supporting claim; include a dissent wherever a participant argued against the point.
 - differing: every view a participant held that the answer does not take. by is the letters that held it, view is the view in one sentence, outcome is overruled, partly (some of it was adopted) or open (still unresolved), and why says in one sentence what decided it. Empty only when every participant agreed throughout.
 - next_step: one named decider, the decision and a date; or exactly \"No decision needed: for information.\"
 - Markdown: **bold** for emphasis, `code` for identifiers, [text](https://…) for sources. Nothing else.
@@ -111,11 +176,17 @@ impl Recipe for OnePagerRecipe {
                 arr(obj(vec![
                     ("point", s()),
                     (
-                        "evidence",
+                        "perspectives",
                         arr(obj(vec![
                             ("by", s()),
-                            ("stance", en(&["supports", "dissents"])),
-                            ("says", s()),
+                            ("gist", s()),
+                            (
+                                "claims",
+                                arr(obj(vec![
+                                    ("stance", en(&["supports", "dissents"])),
+                                    ("says", s()),
+                                ])),
+                            ),
                         ])),
                     ),
                 ])),
@@ -164,18 +235,45 @@ impl Recipe for OnePagerRecipe {
             f.push(format!("there are {n} reasons; give three to five"));
         }
         for (i, r) in p.reasons.iter().enumerate() {
-            if !r.evidence.iter().any(|e| e.stance == Stance::Supports) {
+            let views = r.views();
+            let n = i + 1;
+            if !views
+                .iter()
+                .flat_map(|v| &v.claims)
+                .any(|c| c.stance == Stance::Supports)
+            {
                 f.push(format!(
-                    "reason {} has no supporting evidence from a participant",
-                    i + 1
+                    "reason {n} has no supporting claim from a participant"
                 ));
             }
-            for e in &r.evidence {
-                if !is_letter(&e.by) {
+            for (j, v) in views.iter().enumerate() {
+                if !is_letter(&v.by) {
                     f.push(format!(
-                        "evidence on reason {} is attributed to `{}`; use a participant's letter",
-                        i + 1,
-                        e.by
+                        "a perspective on reason {n} is attributed to `{}`; use a participant's letter",
+                        v.by
+                    ));
+                } else if views[..j].iter().any(|o| o.by.trim() == v.by.trim()) {
+                    f.push(format!(
+                        "reason {n} has two perspectives from {}; give each participant one",
+                        v.by.trim()
+                    ));
+                }
+                let words = v.gist.split_whitespace().count();
+                if words == 0 {
+                    f.push(format!(
+                        "{}'s perspective on reason {n} has no gist",
+                        v.by.trim()
+                    ));
+                } else if words > 18 {
+                    f.push(format!(
+                        "{}'s gist on reason {n} has {words} words; it is one line, so keep it to 12",
+                        v.by.trim()
+                    ));
+                }
+                if v.claims.is_empty() {
+                    f.push(format!(
+                        "{}'s perspective on reason {n} has no claims",
+                        v.by.trim()
                     ));
                 }
             }
@@ -194,8 +292,9 @@ impl Recipe for OnePagerRecipe {
         let dissents = p
             .reasons
             .iter()
-            .flat_map(|r| &r.evidence)
-            .any(|e| e.stance == Stance::Dissents);
+            .flat_map(|r| r.views())
+            .flat_map(|v| v.claims)
+            .any(|c| c.stance == Stance::Dissents);
         if dissents && p.differing.is_empty() {
             f.push("a reason records a dissent but there are no differing opinions".into());
         }
@@ -208,7 +307,7 @@ impl Recipe for OnePagerRecipe {
         vec![
             "The answer answers the question directly, and its bold clause names a quantity, a date or a change.",
             "Each reason is one sentence and is backed by what a participant actually argued in the drafts or reviews.",
-            "Evidence is attributed to the participant who made it, and no participant's dissent is missing or softened.",
+            "Each claim is attributed to the participant who made it, each gist is a fair one-line summary of that participant's claims, and no dissent is missing or softened.",
             "Every view the answer does not take appears under differing opinions with an honest reason it lost.",
             "The next step names a decider, the decision and a date, or says no decision is needed.",
         ]
@@ -269,7 +368,7 @@ fn who<'a>(opts: &'a EmitOpts, letter: &str) -> (usize, String, Option<&'a Who>)
     let letter = letter.trim();
     match opts.participants.iter().position(|w| w.label == letter) {
         Some(i) => (
-            i + 1,
+            i % 6 + 1,
             display_name(&opts.participants[i]),
             Some(&opts.participants[i]),
         ),
@@ -314,16 +413,17 @@ fn markdown(p: &OnePager, opts: &EmitOpts) -> String {
     ));
     for (i, r) in p.reasons.iter().enumerate() {
         m.push_str(&format!("\n{}. {}\n", i + 1, r.point.trim()));
-        for e in &r.evidence {
-            let verb = match e.stance {
-                Stance::Supports => "supports",
-                Stance::Dissents => "dissents",
-            };
+        for v in ordered(r.views(), opts) {
+            let gist = v.gist.trim();
             m.push_str(&format!(
-                "   - *{} {verb}:* {}\n",
-                who(opts, &e.by).1,
-                e.says.trim()
+                "   - **{}**, {}:{}{gist}\n",
+                who(opts, &v.by).1,
+                lean(&v.claims).0,
+                if gist.is_empty() { "" } else { " " }
             ));
+            for c in &v.claims {
+                m.push_str(&format!("     - {}: {}\n", c.stance.label(), c.says.trim()));
+            }
         }
     }
     if !p.differing.is_empty() {
@@ -342,43 +442,106 @@ fn markdown(p: &OnePager, opts: &EmitOpts) -> String {
     m
 }
 
+/// Perspectives in the participants' order, so each agent keeps its row.
+fn ordered(mut views: Vec<Perspective>, opts: &EmitOpts) -> Vec<Perspective> {
+    views.sort_by_key(|v| {
+        opts.participants
+            .iter()
+            .position(|w| w.label == v.by.trim())
+            .unwrap_or(usize::MAX)
+    });
+    views
+}
+
+/// The model, as a tooltip on the agent's name.
+fn model_title(w: Option<&Who>) -> String {
+    w.and_then(|w| w.model.as_deref())
+        .map(|m| format!(" title=\"{}\"", html_escape(m)))
+        .unwrap_or_default()
+}
+
 fn who_html(opts: &EmitOpts, letter: &str) -> String {
     let (n, name, w) = who(opts, letter);
-    let model = w
-        .and_then(|w| w.model.as_deref())
-        .map(|m| format!(" title=\"{}\"", html_escape(m)))
-        .unwrap_or_default();
     format!(
-        "<span class=\"who\" data-agent=\"{n}\"{model}>{}</span>",
+        "<span class=\"who\" data-agent=\"{n}\">{}<span class=\"name\"{}>{}</span></span>",
+        icons::html(&name),
+        model_title(w),
         html_escape(&name)
     )
+}
+
+/// One agent's take on a reason: a one-line row that opens onto its claims.
+fn perspective_html(v: &Perspective, opts: &EmitOpts) -> String {
+    let (n, name, w) = who(opts, &v.by);
+    let (cls, label) = lean(&v.claims);
+    // Content from before gists: the first claim stands in for one.
+    let (gist, claims) = match v.gist.trim() {
+        "" => match v.claims.split_first() {
+            Some((first, rest)) => (first.says.trim(), rest),
+            None => ("", &v.claims[..]),
+        },
+        g => (g, &v.claims[..]),
+    };
+    let line = format!(
+        "{}<span class=\"name\"{}>{}</span><span class=\"lean {cls}\">{label}</span><span class=\"gist\">{}</span>",
+        icons::html(&name),
+        model_title(w),
+        html_escape(&name),
+        inline_html(gist)
+    );
+    if claims.is_empty() {
+        return format!(
+            "<div class=\"perspective\" data-agent=\"{n}\"><div class=\"line\">{line}</div></div>"
+        );
+    }
+    let items: String = claims
+        .iter()
+        .map(|c| {
+            let (cls, label) = match c.stance {
+                Stance::Supports => ("supports", c.stance.label()),
+                Stance::Dissents => ("dissents", c.stance.label()),
+            };
+            format!(
+                "<li class=\"claim {cls}\"><span class=\"tag\">{label}</span><span class=\"says\">{}</span></li>",
+                inline_html(c.says.trim())
+            )
+        })
+        .collect();
+    format!(
+        "<details class=\"perspective\" data-agent=\"{n}\"><summary class=\"line\">{line}{}</summary><ul class=\"claims\">{items}</ul></details>",
+        icons::CHEVRON
+    )
+}
+
+/// The name column's width, so every gist starts at the same place.
+fn name_width(opts: &EmitOpts) -> usize {
+    opts.participants
+        .iter()
+        .map(|w| display_name(w).chars().count())
+        .max()
+        .unwrap_or(11)
+        .clamp(4, 18)
 }
 
 fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
     let mut out = Vec::new();
 
-    let mut s =
-        String::from("<section class=\"why\" id=\"why\"><h2>Why</h2><ol class=\"reasons\">");
+    let mut s = format!(
+        "<section class=\"why\" id=\"why\"><h2>Why</h2><p class=\"hint\">Under each reason, one line per agent. Open a line to see what that agent argued.</p><ol class=\"reasons\" style=\"--name-w: {}ch\">",
+        name_width(opts) + 1
+    );
     for r in &p.reasons {
         s.push_str(&format!(
             "<li class=\"reason\"><p class=\"point\"><span>{}</span></p>",
             inline_html(r.point.trim())
         ));
-        if !r.evidence.is_empty() {
-            s.push_str("<ul class=\"evidence\">");
-            for e in &r.evidence {
-                let (n, _, _) = who(opts, &e.by);
-                let (cls, verb) = match e.stance {
-                    Stance::Supports => ("supports", "supports"),
-                    Stance::Dissents => ("dissents", "dissents"),
-                };
-                s.push_str(&format!(
-                    "<li class=\"note {cls}\" data-agent=\"{n}\"><p class=\"note-head\">{} <span class=\"stance\">{verb}</span></p><p class=\"says\">{}</p></li>",
-                    who_html(opts, &e.by),
-                    inline_html(e.says.trim())
-                ));
+        let views = ordered(r.views(), opts);
+        if !views.is_empty() {
+            s.push_str("<div class=\"perspectives\">");
+            for v in &views {
+                s.push_str(&perspective_html(v, opts));
             }
-            s.push_str("</ul>");
+            s.push_str("</div>");
         }
         s.push_str("</li>");
     }
@@ -390,20 +553,18 @@ fn sections(p: &OnePager, opts: &EmitOpts) -> Vec<(&'static str, String)> {
             "<section class=\"differing\" id=\"differing\"><h2>Differing opinions</h2><ul class=\"views\">",
         );
         for d in &p.differing {
-            let first = d.by.first().map(String::as_str).unwrap_or("");
-            let (n, _, _) = who(opts, first);
             let held: Vec<String> = d.by.iter().map(|b| who_html(opts, b)).collect();
             s.push_str(&format!(
-                "<li class=\"view {}\"><p class=\"outcome\"><strong>{}.</strong> {}</p><div class=\"note dissents\" data-agent=\"{n}\"><p class=\"note-head\">{} <span class=\"stance\">held</span></p><p class=\"says\">{}</p></div></li>",
+                "<li class=\"view {}\"><p class=\"view-head\"><span class=\"outcome\">{}</span><span class=\"held\"><span class=\"held-by\">held by</span> {}</span></p><p class=\"view-text\">{}</p><p class=\"view-why\">{}</p></li>",
                 match d.outcome {
                     Outcome::Overruled => "overruled",
                     Outcome::Partly => "partly",
                     Outcome::Open => "open",
                 },
                 d.outcome.label(),
-                inline_html(d.why.trim()),
                 held.join(" "),
-                inline_html(d.view.trim())
+                inline_html(d.view.trim()),
+                inline_html(d.why.trim())
             ));
         }
         s.push_str("</ul></section>");
@@ -426,10 +587,12 @@ fn agents_html(opts: &EmitOpts) -> String {
     }
     let mut s = String::from("<ul class=\"agents\">");
     for (i, w) in opts.participants.iter().enumerate() {
+        let name = display_name(w);
         s.push_str(&format!(
-            "<li data-agent=\"{}\"><span class=\"swatch\"></span><span class=\"name\">{}</span>{}{}</li>",
-            i + 1,
-            html_escape(&display_name(w)),
+            "<li data-agent=\"{}\">{}<span class=\"name\">{}</span>{}{}</li>",
+            i % 6 + 1,
+            icons::html(&name),
+            html_escape(&name),
             w.model
                 .as_deref()
                 .map(|m| format!(" <span class=\"model\">{}</span>", html_escape(m)))
@@ -482,9 +645,12 @@ mod tests {
             "question": "Should we cache the feed?",
             "answer": "Yes: **p95 drops to 40 ms**.",
             "reasons": [
-                {"point": "It is faster.", "evidence": [{"by": "A", "stance": "supports", "says": "p95 40 ms <measured>."}, {"by": "B", "stance": "dissents", "says": "Stale reads."}]},
-                {"point": "It is cheap.", "evidence": [{"by": "B", "stance": "supports", "says": "One box."}]},
-                {"point": "It is simple.", "evidence": [{"by": "A", "stance": "supports", "says": "<script>alert(1)</script>"}]}
+                {"point": "It is faster.", "perspectives": [
+                    {"by": "B", "gist": "Faster, but reads go stale.", "claims": [{"stance": "dissents", "says": "Stale reads."}]},
+                    {"by": "A", "gist": "Measured p95 at 40 ms.", "claims": [{"stance": "supports", "says": "p95 40 ms <measured>."}]}
+                ]},
+                {"point": "It is cheap.", "perspectives": [{"by": "B", "gist": "One box serves it.", "claims": [{"stance": "supports", "says": "One box."}]}]},
+                {"point": "It is simple.", "perspectives": [{"by": "A", "gist": "Nothing new to run.", "claims": [{"stance": "supports", "says": "<script>alert(1)</script>"}]}]}
             ],
             "differing": [{"by": ["B"], "view": "Stale reads matter.", "outcome": "overruled", "why": "TTL is 5 s."}],
             "next_step": "No decision needed: for information."
@@ -542,7 +708,54 @@ mod tests {
         assert!(html.contains("<strong>p95 drops to 40 ms</strong>"));
         assert!(html.contains("data-agent=\"2\""));
         assert!(html.contains(">claude</span>"));
+        assert!(html.contains("<details class=\"perspective\""));
+        assert!(html.contains("<span class=\"lean against\">Against</span>"));
+        assert!(html.contains("agent-icon") && !html.contains("swatch"));
         assert!(!html.contains("{{"));
+        // Each agent keeps its row: A (codex) comes before B (claude).
+        let why = &html[html.find("id=\"why\"").unwrap()..];
+        assert!(why.find("Measured p95").unwrap() < why.find("reads go stale").unwrap());
+    }
+
+    #[test]
+    fn content_from_before_perspectives_still_renders() {
+        let p: OnePager = serde_json::from_value(serde_json::json!({
+            "title": "Cache The Feed",
+            "question": "Should we cache the feed?",
+            "answer": "Yes: **p95 drops to 40 ms**.",
+            "reasons": [
+                {"point": "Faster.", "evidence": [{"by": "A", "stance": "supports", "says": "p95 40 ms."}, {"by": "B", "stance": "dissents", "says": "Stale reads."}, {"by": "A", "stance": "supports", "says": "Fewer calls."}]},
+                {"point": "Cheap.", "evidence": [{"by": "B", "stance": "supports", "says": "One box."}]},
+                {"point": "Simple.", "evidence": [{"by": "A", "stance": "supports", "says": "No new service."}]}
+            ],
+            "differing": [{"by": ["B"], "view": "Stale reads matter.", "outcome": "overruled", "why": "TTL is 5 s."}],
+            "next_step": "No decision needed: for information."
+        }))
+        .unwrap();
+        let views = p.reasons[0].views();
+        assert_eq!(views.len(), 2);
+        assert_eq!(views[0].claims.len(), 2);
+        let (_, html) = render(&p, &opts(Format::Html)).unwrap();
+        // The first claim stands in for the missing gist; the rest open below it.
+        assert!(html.contains("<span class=\"gist\">p95 40 ms.</span>"));
+        assert!(html.contains("Fewer calls."));
+        assert!(html.contains("<div class=\"line\">"));
+        // Old content round-trips without losing its evidence.
+        let v = OnePagerRecipe
+            .validate(&serde_json::to_value(&p).unwrap())
+            .unwrap();
+        assert!(v["reasons"][0].get("evidence").is_some());
+    }
+
+    #[test]
+    fn gists_are_checked() {
+        let mut p = sample();
+        p.reasons[0].perspectives[0].gist = String::new();
+        p.reasons[1].perspectives[0].gist = "word ".repeat(25);
+        let v = serde_json::to_value(p).unwrap();
+        let f = OnePagerRecipe.machine_checks(&v);
+        assert!(f.iter().any(|x| x.contains("has no gist")), "{f:?}");
+        assert!(f.iter().any(|x| x.contains("25 words")), "{f:?}");
     }
 
     #[test]
@@ -554,8 +767,9 @@ mod tests {
             "**Question:**",
             "## Answer",
             "## Why",
-            "*codex supports:*",
-            "*claude dissents:*",
+            "   - **codex**, for: Measured p95 at 40 ms.",
+            "   - **claude**, against: Faster, but reads go stale.",
+            "     - Against: Stale reads.",
             "## Differing opinions",
             "*Overruled.*",
             "## Next step",
@@ -572,6 +786,6 @@ mod tests {
         let out = fill_template(t, &sample(), &opts(Format::Html));
         assert!(out.contains("<title>Cache The Feed</title>"));
         assert!(out.contains("id=\"why\""));
-        assert!(out.contains("Overruled."));
+        assert!(out.contains("<span class=\"outcome\">Overruled</span>"));
     }
 }

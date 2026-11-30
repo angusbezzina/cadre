@@ -103,7 +103,9 @@ ul { padding: 0; list-style: none; }
 .strip .logo { width: 2.25rem; height: 2.25rem; flex: none; margin-right: -0.85rem; }
 .agents { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; }
 .agents li { display: inline-flex; align-items: center; gap: 0.45rem; }
-.swatch { width: 0.75rem; height: 0.75rem; border-radius: 2px; background: var(--who); }
+.agent-icon { display: inline-flex; width: 1.125rem; height: 1.125rem; flex: none; color: var(--who, var(--ink-soft)); }
+.agent-icon svg { display: block; width: 100%; height: 100%; }
+.agent-icon.mark { color: var(--ink); }
 .agents .name { color: var(--ink); font-weight: 600; }
 .agents .role { font-weight: 600; }
 .stamp { margin-left: auto; font-variant-numeric: tabular-nums; }

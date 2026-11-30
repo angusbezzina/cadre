@@ -172,7 +172,9 @@ ol, ul { padding: 0; list-style: none; }
 .strip .logo { width: 2.25rem; height: 2.25rem; flex: none; margin-right: -0.85rem; }
 .agents { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; }
 .agents li { display: inline-flex; align-items: center; gap: 0.45rem; }
-.swatch { display: inline-block; width: 0.75rem; height: 0.75rem; border-radius: 2px; background: var(--who, var(--ink-soft)); flex: none; }
+.agent-icon { display: inline-flex; width: 1.125rem; height: 1.125rem; flex: none; color: var(--who, var(--ink-soft)); }
+.agent-icon svg { display: block; width: 100%; height: 100%; }
+.agent-icon.mark { color: var(--ink); }
 .agents .name { color: var(--ink); font-weight: 600; }
 /* The run badge: when the debate ran, and a way to run it again. */
 .run {

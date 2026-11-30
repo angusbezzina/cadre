@@ -35,13 +35,15 @@
   --agent-4: oklch(0.57 0.11 165);
   --agent-5: oklch(0.55 0.15 320);
   --agent-6: oklch(0.58 0.10 215);
-  --note-mix: 26%;
+  --open-mix: 9%;
   --focus: oklch(0.45 0.03 230);
   --sheet-edge: 0 0 0 0 transparent;
-  --sheet-width: 44rem;
-  --margin-width: 19rem;
-  --gutter: 2.5rem;
+  --sheet-width: 46rem;
   --pad: 3.25rem;
+  --icon: 1.125rem;
+  --size-line: 0.9375rem;
+  --lean-w: 3.6rem;
+  --row-pad: 0.6rem;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -57,7 +59,7 @@
     --agent-4: oklch(0.72 0.10 165);
     --agent-5: oklch(0.70 0.12 320);
     --agent-6: oklch(0.72 0.09 215);
-    --note-mix: 34%;
+    --open-mix: 14%;
     --focus: oklch(0.85 0.02 150);
   }
 }
@@ -85,8 +87,8 @@ ol, ul { padding: 0; list-style: none; }
 [data-agent="5"] { --who: var(--agent-5); }
 [data-agent="6"] { --who: var(--agent-6); }
 
-/* The wall's top strip: what this sheet is, who was in the room, when. */
-.strip, .board { max-width: calc(var(--sheet-width) + var(--gutter) + var(--margin-width)); margin-inline: auto; }
+/* The top strip: what this sheet is, who was in the room, when. */
+.strip, .board { width: min(100% - 2rem, var(--sheet-width)); margin-inline: auto; }
 .strip {
   display: flex;
   flex-wrap: wrap;
@@ -99,24 +101,24 @@ ol, ul { padding: 0; list-style: none; }
 .strip h1 { flex: 1 1 calc(100% - 4rem); font: 750 clamp(1.2rem, 1.05rem + 0.5vw, 1.35rem)/1.25 var(--font-display); color: var(--ink); text-wrap: pretty; }
 .strip .logo { width: 2.25rem; height: 2.25rem; flex: none; margin-right: -0.85rem; }
 .agents { display: flex; flex-wrap: wrap; gap: 0.35rem 1.1rem; }
-.agents li { display: inline-flex; align-items: center; gap: 0.45rem; }
-.swatch { width: 0.75rem; height: 0.75rem; border-radius: 2px; background: var(--who); }
+.agents li { display: inline-flex; align-items: center; gap: 0.4rem; }
 .agents .name { color: var(--ink); font-weight: 600; }
 .agents .role { font-weight: 600; }
 .stamp { margin-left: auto; font-variant-numeric: tabular-nums; }
 
-/* The board: one pinned sheet, the agents' notes in the margin beside it. */
-.board { position: relative; margin-bottom: 4rem; padding-bottom: 2.5rem; }
-.board::before {
-  content: "";
-  position: absolute;
-  inset: 0 auto 0 0;
-  width: var(--sheet-width);
+/* Agent icons: the agent's own mark, or a bot in its colour. */
+.agent-icon { display: inline-flex; width: var(--icon); height: var(--icon); flex: none; color: var(--who, var(--ink-soft)); }
+.agent-icon svg { display: block; width: 100%; height: 100%; }
+.agent-icon.mark { color: var(--ink); }
+
+/* The sheet: one column, read top to bottom. */
+.board {
+  margin-bottom: 4rem;
+  padding-bottom: 2.5rem;
   background: var(--sheet);
   box-shadow: var(--sheet-edge), 0 1px 2px oklch(0.15 0.02 160 / 0.12), 0 22px 44px -26px oklch(0.12 0.02 160 / 0.5);
 }
-.board > * { position: relative; }
-.head, .why > h2, .differing > h2, .next, .foot { width: var(--sheet-width); padding-inline: var(--pad); }
+.head, .why > h2, .why > .hint, .differing > h2, .next, .foot { padding-inline: var(--pad); }
 
 .label, .why > h2, .differing > h2, .next > h2 {
   font-family: var(--font-display);
@@ -140,86 +142,84 @@ ol, ul { padding: 0; list-style: none; }
 }
 .answer strong { font-weight: 800; }
 
+.why > .hint { font-size: var(--size-small); color: var(--ink-soft); margin: -0.15rem 0 0.9rem; }
+
+/* A reason: its number, the point, then one line per agent that opens onto what it argued. */
 .reasons { counter-reset: reason; }
-.reason, .view {
+.reason {
+  counter-increment: reason;
   display: grid;
-  grid-template-columns: var(--sheet-width) var(--margin-width);
-  column-gap: var(--gutter);
-  align-items: start;
+  grid-template-columns: 2rem minmax(0, 1fr);
+  padding: 1.1rem var(--pad) 1.15rem;
+  border-top: 1px solid var(--rule);
 }
-.reason { counter-increment: reason; }
-.point, .outcome { padding: 1.1rem var(--pad) 1.25rem; border-top: 1px solid var(--rule); text-wrap: pretty; }
-.point { display: grid; grid-template-columns: 2rem 1fr; }
-.point::before { content: counter(reason); font-family: var(--font-display); font-weight: 800; font-variant-numeric: tabular-nums; }
-.evidence { display: grid; gap: 0.75rem; padding: 0.9rem 0 1.25rem; }
+.reason::before { content: counter(reason); font-family: var(--font-display); font-weight: 800; font-variant-numeric: tabular-nums; }
+.point { grid-column: 2; text-wrap: pretty; }
+.perspectives { grid-column: 2; display: grid; gap: 0.1rem; margin-top: 0.65rem; }
 
-/* A note: typeset, in its agent's colour. Support is pinned; dissent has its corner struck off. */
-.note {
-  position: relative;
-  padding: 0.7rem 0.9rem 0.8rem;
-  background: color-mix(in oklab, var(--who, var(--ink-soft)) var(--note-mix), var(--sheet));
-  border-radius: 2px;
-  font-size: var(--size-small);
+.perspective { margin-inline: calc(-1 * var(--row-pad)); border-radius: 8px; }
+.perspective[open] { background: color-mix(in oklab, var(--who, var(--ink-soft)) var(--open-mix), var(--sheet)); }
+.line, .claim {
+  display: grid;
+  grid-template-columns: var(--icon) var(--name-w, 8ch) var(--lean-w) minmax(0, 1fr) 1rem;
+  column-gap: 0.6rem;
+  align-items: baseline;
+  font-size: var(--size-line);
   line-height: 1.45;
-  box-shadow: 0 1px 1px oklch(0.2 0.02 160 / 0.08), 0 10px 18px -14px oklch(0.2 0.02 160 / 0.5);
-  transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1), box-shadow 0.35s cubic-bezier(0.22, 1, 0.36, 1);
 }
-.note:hover { transform: translateY(-1px); box-shadow: 0 1px 1px oklch(0.2 0.02 160 / 0.08), 0 16px 24px -16px oklch(0.2 0.02 160 / 0.55); }
-.note.supports::before {
-  content: "";
-  position: absolute;
-  top: -0.3rem; left: 50%;
-  width: 0.6rem; height: 0.6rem;
-  margin-left: -0.3rem;
-  border-radius: 50%;
-  background: color-mix(in oklab, var(--who) 70%, var(--ink));
-  box-shadow: 0 2px 3px oklch(0.15 0.02 160 / 0.35), 0.15rem 0.35rem 0.3rem -0.1rem oklch(0.15 0.02 160 / 0.25);
-  background-image: radial-gradient(circle at 35% 30%, oklch(1 0 0 / 0.45), transparent 45%);
-}
-.note.dissents { clip-path: polygon(0 0, calc(100% - 1rem) 0, 100% 1rem, 100% 100%, 0 100%); }
-.note-head { display: flex; flex-wrap: wrap; gap: 0.2rem 0.5rem; align-items: baseline; margin-bottom: 0.2rem; }
-.who { font-weight: 700; }
-.stance { color: color-mix(in oklab, var(--ink) 75%, var(--who)); }
-.dissents .stance { font-weight: 700; }
+.line { grid-template-areas: "icon name lean gist chev"; padding: 0.45rem var(--row-pad); border-radius: 8px; }
+.claim { grid-template-areas: ". . tag says ."; }
+.line > .agent-icon { grid-area: icon; align-self: start; margin-top: calc((1.45em - var(--icon)) / 2); }
+.line > .name { grid-area: name; font-weight: 650; overflow-wrap: anywhere; }
+.line > .lean { grid-area: lean; }
+.line > .gist { grid-area: gist; text-wrap: pretty; }
+.line > .chev { grid-area: chev; align-self: start; width: 1rem; height: 1rem; margin-top: calc((1.45em - 1rem) / 2); color: var(--ink-soft); transition: transform 0.2s cubic-bezier(0.22, 1, 0.36, 1); }
+summary.line { cursor: pointer; list-style: none; }
+summary.line::-webkit-details-marker { display: none; }
+summary.line:hover { background: color-mix(in oklab, var(--ink) 6%, transparent); }
+.perspective[open] > summary.line .chev { transform: rotate(180deg); }
 
+/* For, against or both: quiet when it agrees, in full ink when it does not. */
+.lean, .claim .tag { font-size: var(--size-small); font-weight: 600; color: var(--ink-soft); }
+.lean.against, .lean.mixed, .claim.dissents .tag { color: var(--ink); font-weight: 750; }
+
+.claims { display: grid; gap: 0.5rem; padding: 0.15rem var(--row-pad) 0.75rem; }
+.claim .tag { grid-area: tag; }
+.claim .says { grid-area: says; font-size: var(--size-small); line-height: 1.5; text-wrap: pretty; }
+
+/* Differing opinions: the view, who held it, what happened to it and why. */
 .differing { padding-top: 1.5rem; }
-.views .note { margin: 0.9rem 0 1.25rem; }
+.view { display: grid; gap: 0.3rem; padding: 1rem var(--pad) 1.15rem; border-top: 1px solid var(--rule); }
+.view-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.35rem 0.9rem; font-size: var(--size-small); color: var(--ink-soft); }
+.outcome { font-weight: 700; color: var(--ink); padding: 0.05rem 0.55rem; border: 1px solid var(--rule); border-radius: 999px; }
+.view.open .outcome { border-style: dashed; }
+.held { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem 0.75rem; }
+.who { display: inline-flex; align-items: center; gap: 0.35rem; }
+.who .name { color: var(--ink); font-weight: 650; }
+.view-text { font-weight: 600; text-wrap: pretty; }
+.view-why { color: var(--ink-soft); text-wrap: pretty; }
 
 .next { padding-top: 2.25rem; }
 .next > p { font-weight: 600; max-width: 62ch; }
 .foot { padding-top: 2.5rem; }
 .byline { font-size: var(--size-small); color: var(--ink-soft); }
 
-/* Wide screens: notes sit two abreast so a reason's row stays close to its point's height. */
-@media (min-width: 90rem) {
-  :root { --margin-width: 35rem; }
-  .evidence { grid-template-columns: 1fr 1fr; align-items: start; }
-}
-/* Narrower than sheet plus margin: notes move under their point, on the sheet. */
-@media (max-width: 68rem) {
-  .strip, .board { max-width: var(--sheet-width); }
-  .board::before { width: 100%; }
-  .reason { display: block; }
-  .view { display: flex; flex-direction: column; }
-  .view .note { order: -1; }
-  .view .outcome { border-top: 0; padding-top: 0; }
-  .view { border-top: 1px solid var(--rule); }
-  .evidence { margin-inline: calc(var(--pad) + 2rem) var(--pad); }
-  .views .note { margin-inline: var(--pad); }
-}
+/* Narrow screens: the sheet fills the width, and each agent's line puts its gist underneath. */
 @media (max-width: 46rem) {
   :root { --pad: 1.25rem; }
+  .strip, .board { width: 100%; }
   .strip { padding-inline: var(--pad); }
-  .head, .why > h2, .differing > h2, .next, .foot { width: auto; }
-  .point { grid-template-columns: 1.6rem 1fr; }
-  .evidence { margin-inline-start: calc(var(--pad) + 1.6rem); }
   .stamp { margin-left: 0; }
+  .reason { grid-template-columns: 1.6rem minmax(0, 1fr); }
+  .line { grid-template-columns: var(--icon) auto minmax(0, 1fr) 1rem; grid-template-areas: "icon name lean chev" ". gist gist gist"; row-gap: 0.1rem; }
+  .claim { grid-template-columns: var(--icon) var(--lean-w) minmax(0, 1fr); grid-template-areas: ". tag says"; }
 }
-@media (prefers-reduced-motion: reduce) { .note { transition: none; } }
+@media (prefers-reduced-motion: reduce) { .line > .chev { transition: none; } }
 @media print {
   body { background: none; }
-  .board::before { box-shadow: none; }
-  .note { break-inside: avoid; box-shadow: none; }
+  .board { box-shadow: none; }
+  .perspective { break-inside: avoid; }
+  .line > .chev, .why > .hint { display: none; }
 }
 </style>
 </head>
@@ -240,5 +240,6 @@ ol, ul { padding: 0; list-style: none; }
   {{content}}
   <footer class="foot"><p class="byline">{{byline}}</p></footer>
 </main>
+<script>addEventListener("beforeprint", function () { document.querySelectorAll("details").forEach(function (d) { d.open = true; }); });</script>
 </body>
 </html>
