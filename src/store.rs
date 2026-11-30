@@ -121,7 +121,7 @@ pub fn resolve(id: &str) -> Result<PathBuf> {
         .unwrap_or_default();
     ids.sort();
     let found = if id == "last" {
-        ids.last().cloned()
+        latest(&ids)
     } else {
         let m: Vec<&String> = ids.iter().filter(|x| x.starts_with(id)).collect();
         match m.len() {
@@ -138,6 +138,28 @@ pub fn resolve(id: &str) -> Result<PathBuf> {
     found
         .map(|f| runs_dir().join(f))
         .ok_or_else(|| exit(USAGE, format!("no run `{id}` in {}", runs_dir().display())))
+}
+
+/// The newest run. An id carries its second and then a random suffix, so two
+/// runs started in the same second are told apart by run.json's `created`,
+/// which has milliseconds.
+fn latest(ids: &[String]) -> Option<String> {
+    let second = |id: &str| {
+        id.rsplit_once('-')
+            .map_or(id.to_string(), |(t, _)| t.to_string())
+    };
+    let top = second(ids.last()?);
+    let created = |id: &String| {
+        std::fs::read_to_string(runs_dir().join(id).join("run.json"))
+            .ok()
+            .and_then(|t| serde_json::from_str::<Value>(&t).ok())
+            .and_then(|v| v["created"].as_str().map(String::from))
+            .unwrap_or_default()
+    };
+    ids.iter()
+        .filter(|id| second(id) == top)
+        .max_by_key(|id| (created(id), (*id).clone()))
+        .cloned()
 }
 
 impl Store {
