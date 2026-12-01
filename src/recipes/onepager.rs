@@ -337,6 +337,19 @@ impl Recipe for OnePagerRecipe {
             Err(_) => serde_json::to_string_pretty(v).unwrap_or_default(),
         }
     }
+    fn markdown(&self, v: &Value, opts: &EmitOpts) -> Option<String> {
+        let p: OnePager = serde_json::from_value(v.clone()).ok()?;
+        Some(markdown(&p, opts))
+    }
+    fn html(&self, v: &Value, opts: &EmitOpts) -> Result<Option<String>> {
+        let p: OnePager = serde_json::from_value(v.clone())?;
+        let template = match &opts.template {
+            Some(t) => std::fs::read_to_string(t)
+                .with_context(|| format!("reading template {}", t.display()))?,
+            None => TEMPLATE.to_string(),
+        };
+        Ok(Some(fill_template(&template, &p, opts)))
+    }
     fn emit(&self, v: &Value, dir: &Path, opts: &EmitOpts) -> Result<Vec<PathBuf>> {
         let p: OnePager = serde_json::from_value(v.clone())?;
         let (name, body) = render(&p, opts)?;
@@ -411,27 +424,32 @@ fn byline(opts: &EmitOpts) -> String {
 }
 
 fn markdown(p: &OnePager, opts: &EmitOpts) -> String {
-    let mut m = format!("# {}\n\n", p.title.trim());
+    use crate::md::{block, inline};
+    let mut m = format!("# {}\n\n", inline(&p.title));
     if !opts.participants.is_empty() {
-        m.push_str(&format!("*{}*\n\n", byline(opts)));
+        m.push_str(&format!("*{}*\n\n", inline(&byline(opts))));
     }
     m.push_str(&format!(
         "**Question:** {}\n\n## Answer\n\n{}\n\n## Why\n",
-        p.question.trim(),
-        p.answer.trim()
+        inline(&p.question),
+        block(&p.answer)
     ));
     for (i, r) in p.reasons.iter().enumerate() {
-        m.push_str(&format!("\n{}. {}\n", i + 1, r.point.trim()));
+        m.push_str(&format!("\n{}. {}\n", i + 1, inline(&r.point)));
         for v in ordered(r.views(), opts) {
-            let gist = v.gist.trim();
+            let gist = inline(&v.gist);
             m.push_str(&format!(
                 "   - **{}**, {}:{}{gist}\n",
-                who(opts, &v.by).1,
+                inline(&who(opts, &v.by).1),
                 lean(&v.claims).0,
                 if gist.is_empty() { "" } else { " " }
             ));
             for c in &v.claims {
-                m.push_str(&format!("     - {}: {}\n", c.stance.label(), c.says.trim()));
+                m.push_str(&format!(
+                    "     - {}: {}\n",
+                    c.stance.label(),
+                    inline(&c.says)
+                ));
             }
         }
     }
@@ -440,14 +458,15 @@ fn markdown(p: &OnePager, opts: &EmitOpts) -> String {
         for d in &p.differing {
             m.push_str(&format!(
                 "- **{}:** {} *{}.* {}\n",
-                names(opts, &d.by),
-                d.view.trim(),
+                inline(&names(opts, &d.by)),
+                inline(&d.view),
                 d.outcome.label(),
-                d.why.trim()
+                inline(&d.why)
             ));
         }
     }
-    m.push_str(&format!("\n## Next step\n\n{}\n", p.next_step.trim()));
+    m.push_str(&format!("\n## Next step\n\n{}\n", block(&p.next_step)));
+    m.push_str(&opts.md_footer());
     m
 }
 
@@ -641,6 +660,7 @@ fn outcome_html(p: &OnePager, opts: &EmitOpts) -> String {
 
 fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
     let secs = sections(p, opts);
+    let title = p.title.trim();
     let content: String = secs.iter().map(|(_, s)| s.as_str()).collect();
     let mut out = t.to_string();
     for (slot, value) in [
@@ -655,6 +675,8 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
         ("{{stamp}}", html_escape(&super::stamp(opts))),
         ("{{badge}}", super::badge(opts)),
         ("{{rerun}}", super::rerun_html(opts)),
+        ("{{share}}", opts.share_html(title, &markdown(p, opts))),
+        ("{{print}}", opts.print_head(title)),
         ("{{byline}}", html_escape(&byline(opts))),
     ] {
         out = out.replace(slot, &value);
@@ -837,6 +859,36 @@ mod tests {
         ] {
             assert!(md.contains(h), "missing {h}");
         }
+    }
+
+    #[test]
+    fn agent_text_cannot_break_the_markdown() {
+        let mut p = sample();
+        p.reasons[0].point = "# Not a heading | nor a cell".into();
+        p.reasons[1].perspectives[0].claims[0].says = "- not a list\n```".into();
+        let (_, md) = render(&p, &opts(Format::Md)).unwrap();
+        assert!(
+            md.contains("\n1. \\# Not a heading \\| nor a cell\n"),
+            "{md}"
+        );
+        assert!(md.contains("For: \\- not a list \\`\\`\\`"), "{md}");
+        assert!(
+            md.ends_with("\n---\n\n1 January 2027 · codex (gpt), claude\n"),
+            "{md}"
+        );
+    }
+
+    #[test]
+    fn the_page_fetches_nothing_and_carries_its_share_menu() {
+        let (_, html) = render(&sample(), &opts(Format::Html)).unwrap();
+        assert_eq!(crate::share::external_refs(&html), Vec::<String>::new());
+        assert!(html.contains("id=\"share-data\""));
+        assert!(html.contains("<meta name=\"cadre-file\" content=\"cache-the-feed\">"));
+        let data = &html[html.find("id=\"share-data\">").unwrap()..];
+        assert!(
+            data.contains("# Cache The Feed")
+                && !data[..data.find("</script>").unwrap()].contains("<s")
+        );
     }
 
     #[test]

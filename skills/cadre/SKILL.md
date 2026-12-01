@@ -56,4 +56,13 @@ If an agent drops out with "Operation not permitted", your own sandbox stopped c
 
 `cadre collab onepager|mock|epic "<brief>" --json` drafts with every agent, has them critique each other, and merges. For `epic`, show the plan from `cadre apply <run>` and run `cadre apply <run> --yes` only when the user agrees.
 
+## Sharing a result
+
+Every page has a Share menu (copy as Markdown, download, save as PDF), so pointing the user at it is often enough. `cadre show <run> --format md --json` writes the page as Markdown, to paste into a doc or an issue.
+
+A link means uploading the page. Run `cadre share` only when the user asks for a link, never on your own:
+
+1. `cadre share <run> --dry-run --json`, and tell the user what would be uploaded, where (a secret GitHub gist by default: anyone with the link can read it) and each warning (files the run could read, anything that looks like a secret).
+2. Only when they agree: `cadre share <run> --yes --json`, and give them `url`. `cadre share <run> --remove --json` takes it down.
+
 Never call cadre from inside a turn that cadre started.

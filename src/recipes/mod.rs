@@ -24,6 +24,76 @@ pub struct EmitOpts {
     pub run_dir: Option<PathBuf>,
 }
 
+impl EmitOpts {
+    /// The options a finished collab run's page renders with again, from its
+    /// result.json: the participants whose drafts survived, and its lead.
+    pub fn for_run(
+        dir: &Path,
+        result: &Value,
+        format: Format,
+        template: Option<PathBuf>,
+    ) -> EmitOpts {
+        let lead = result["lead"]["label"].as_str().unwrap_or("");
+        let participants: Vec<Who> = result["participants"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter(|p| !p["draft"].as_str().unwrap_or("").starts_with("failed"))
+            .filter_map(|p| {
+                Some(Who {
+                    label: p["label"].as_str()?.to_string(),
+                    agent: p["agent"].as_str()?.to_string(),
+                    model: p["model"].as_str().map(String::from),
+                    lead: p["label"].as_str() == Some(lead),
+                })
+            })
+            .collect();
+        EmitOpts {
+            format,
+            template,
+            date: crate::report::run_when(dir)
+                .map(|w| w.long)
+                .unwrap_or_else(crate::util::long_date),
+            run: result["run"].as_str().unwrap_or("").to_string(),
+            elapsed_secs: None,
+            participants,
+            run_dir: Some(dir.to_path_buf()),
+        }
+    }
+
+    /// The run's link, once `cadre share` has made one.
+    pub fn link(&self) -> Option<String> {
+        crate::share::link(self.run_dir.as_deref())
+    }
+
+    /// The Markdown's last line: the run, its date, its agents and its link.
+    pub fn md_footer(&self) -> String {
+        crate::share::md_footer(
+            &self.run,
+            &self.date,
+            &self.participants,
+            self.link().as_deref(),
+        )
+    }
+
+    /// The Share menu for a page with this title and Markdown.
+    pub fn share_html(&self, title: &str, md: &str) -> String {
+        crate::share::menu_html(title, &self.run, md, self.link().as_deref())
+    }
+
+    /// The `{{print}}` slot: the PDF's name and the printed footer.
+    pub fn print_head(&self, title: &str) -> String {
+        let mut footer = vec![title.to_string()];
+        if !self.run.is_empty() {
+            footer.push(format!("cadre run {}", self.run));
+        }
+        if !self.date.is_empty() {
+            footer.push(self.date.clone());
+        }
+        crate::share::print_head(title, &self.run, &footer.join(" · "))
+    }
+}
+
 /// The re-run dialog a page carries in its `{{rerun}}` slot.
 const RERUN: &str = include_str!("../../templates/rerun.html");
 
@@ -223,6 +293,19 @@ pub trait Recipe: Sync {
         serde_json::to_string_pretty(v).unwrap_or_default()
     }
     fn emit(&self, v: &Value, dir: &Path, opts: &EmitOpts) -> Result<Vec<PathBuf>>;
+    /// The page's title, for its file name and the Share menu.
+    fn title(&self, v: &Value) -> String {
+        v["title"].as_str().unwrap_or("").trim().to_string()
+    }
+    /// The artifact as Markdown, when it is a page.
+    fn markdown(&self, _v: &Value, _opts: &EmitOpts) -> Option<String> {
+        None
+    }
+    /// The artifact as its HTML page (the built-in template, or the one in
+    /// `opts`), when it is a page.
+    fn html(&self, _v: &Value, _opts: &EmitOpts) -> Result<Option<String>> {
+        Ok(None)
+    }
 }
 
 pub fn get(name: &str) -> Option<&'static dyn Recipe> {

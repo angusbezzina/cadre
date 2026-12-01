@@ -19,10 +19,13 @@ read the current directory, read-only) · --context FILE (repeatable) · --timeo
 --template FILE (your own HTML for onepager or mock; `cadre templates export DIR` writes the built-ins).
 
 Contract (with --json):
-  stdout: one JSON object (cadre schema verdict|collab); stderr: NDJSON progress events.
+  stdout: one JSON object (cadre schema verdict|collab|share); stderr: NDJSON progress events.
   exit: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 130 cancelled.
   runs: ~/.local/state/cadre/runs/<id>/ (events.ndjson, turns/, result.json, out/).
-  `cadre show <id|last> [--length full]` re-prints a result and its report, with no new calls;
+  `cadre show <id|last> [--length full] [--format md|html]` re-prints a result and writes its page
+  again, with no new calls (`--format md`: debate.md, onepager.md or mock.md);
+  `cadre share <id> --dry-run|--yes` uploads a page and prints a link (a secret gist by default;
+  run it only when the user asks), `--remove` takes it down;
   `cadre resume <id>` finishes an interrupted run; `cadre rerun <id> [--agents ..] [--rounds N]
   [--judge ..]` debates a run's question again with its settings unless changed.
 Agents: `cadre agents` lists what is usable (`--all`: every preset, as agent CLIs, local model

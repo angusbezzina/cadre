@@ -643,6 +643,8 @@ pub(crate) struct When {
     pub iso: String,
     /// 27 Nov 2026 · 18:16 UTC
     pub short: String,
+    /// 27 November 2026
+    pub long: String,
 }
 
 pub(crate) fn run_when(run_dir: &Path) -> Option<When> {
@@ -669,6 +671,7 @@ pub(crate) fn run_when(run_dir: &Path) -> Option<When> {
     Some(When {
         iso: format!("{}Z", c.get(0..19)?),
         short: format!("{day} {} {year} · {hour}:{minute} UTC", &month[..3]),
+        long: format!("{day} {month} {year}"),
     })
 }
 
@@ -707,7 +710,7 @@ pub(crate) fn badge(
         ),
     };
     let button = if rerun {
-        format!("<button type=\"button\" class=\"rerun\" aria-haspopup=\"dialog\" aria-controls=\"rerun\" aria-label=\"Run this debate again\" title=\"Run this debate again\" hidden>{RERUN_ICON}</button>")
+        format!("<button type=\"button\" class=\"rerun\" aria-haspopup=\"dialog\" aria-controls=\"rerun\" aria-label=\"Run this debate again\" title=\"Run this debate again\" data-local hidden>{RERUN_ICON}</button>")
     } else {
         String::new()
     };
@@ -735,6 +738,228 @@ fn run_data(run_dir: &Path, v: &Verdict) -> String {
     };
     // Inside a <script> element, "</" would end it early.
     data.to_string().replace('<', "\\u003c")
+}
+
+/// The page's title: "Debate: " and the question in one line.
+pub fn title(v: &Verdict) -> String {
+    let t = match v.question_summary.trim() {
+        "" => truncate(v.question.trim().lines().next().unwrap_or(""), 80),
+        s => truncate(s, 120),
+    };
+    format!("Debate: {t}")
+}
+
+/// The debate's people as the pages name them: label, agent, model.
+fn people_of(v: &Verdict) -> Vec<Who> {
+    People::of(v).who
+}
+
+/// The result as Markdown, at the verdict's length: the decision and its
+/// detail, how it came out, the arguments and counterarguments with who
+/// made them, then (at page and full) the scores, and (at full) what was
+/// conceded, the judges' reasons and each final position.
+pub fn markdown(run_dir: Option<&Path>, v: &Verdict) -> String {
+    use crate::debate::names;
+    use crate::md::{block, inline};
+    let who = |a: &AgentRef| {
+        crate::share::agent_text(&Who {
+            label: a.label.clone(),
+            agent: a.agent.clone(),
+            model: a.model.clone(),
+            lead: false,
+        })
+    };
+    let mut m = format!("# {}\n\n", inline(&title(v)));
+    let q = v.question.trim();
+    let summary = v.question_summary.trim();
+    if words(q) <= SHORT_QUESTION || summary.is_empty() {
+        m.push_str(&format!("**Question:** {}\n\n", inline(q)));
+    } else {
+        m.push_str(&format!("**Question:** {}\n\n", inline(summary)));
+        if v.length != Length::Short {
+            for p in block(q).split("\n\n") {
+                m.push_str(&format!("> {p}\n>\n"));
+            }
+            m.truncate(m.len() - 2);
+            m.push('\n');
+        }
+    }
+    m.push_str(&format!("**Decision:** {}\n\n", inline(&v.decision)));
+    if !v.detail.trim().is_empty() {
+        m.push_str(&format!("{}\n\n", block(&v.detail)));
+    }
+    let alive = v.participants.iter().filter(|p| p.failed.is_none()).count();
+    let dropped = v.participants.len() - alive;
+    let dropped = if dropped > 0 {
+        format!(" ({dropped} dropped out)")
+    } else {
+        String::new()
+    };
+    let outcome = match (&v.outcome, &v.winner) {
+        (Outcome::Consensus, Some(w)) => {
+            format!(
+                "Consensus, all {alive} agreed{dropped}. Best stated by {}.",
+                who(w)
+            )
+        }
+        (Outcome::Winner, Some(w)) => format!("Decided by the judges{dropped}. Won by {}.", who(w)),
+        _ => format!("Tie: no single answer won{dropped}."),
+    };
+    m.push_str(&format!("*{}*\n", inline(&outcome)));
+    let by = |refs: &[AgentRef]| match names(refs) {
+        n if n.is_empty() => String::new(),
+        n => format!(" ({})", inline(&n)),
+    };
+    let (args, counters) = shown(v, v.length);
+    if !args.is_empty() {
+        m.push_str("\n## Why\n\n");
+        for (i, a) in args.iter().enumerate() {
+            m.push_str(&format!(
+                "{}. {}{}\n",
+                i + 1,
+                inline(unnumbered(&a.point)),
+                by(&a.by)
+            ));
+        }
+    }
+    if !counters.is_empty() {
+        m.push_str(if counters.len() == 1 {
+            "\n## Counterargument\n\n"
+        } else {
+            "\n## Counterarguments\n\n"
+        });
+        for c in counters {
+            m.push_str(&format!(
+                "- {}{}\n",
+                inline(unnumbered(&c.point)),
+                by(&c.by)
+            ));
+            if !c.response.trim().is_empty() {
+                let tag = match c.status {
+                    Status::Answered => "Answered",
+                    Status::Open => "Still open",
+                };
+                m.push_str(&format!("  *{tag}:* {}\n", inline(&c.response)));
+            }
+        }
+    }
+    let full = v.length == Length::Full;
+    if v.length != Length::Short && !v.scores.is_empty() {
+        m.push_str("\n## Scores\n\n| Agent | Evidence | Logic | Objection | Practicality | Total (of 40) |\n|---|---:|---:|---:|---:|---:|\n");
+        let f = |x: f64| {
+            if (x - x.round()).abs() < 0.005 {
+                format!("{x:.0}")
+            } else {
+                format!("{x:.1}")
+            }
+        };
+        for sc in &v.scores {
+            let name = who(&AgentRef {
+                agent: sc.agent.clone(),
+                model: sc.model.clone(),
+                label: sc.label.clone(),
+            });
+            m.push_str(&format!(
+                "| {} | {} | {} | {} | {} | **{}** |\n",
+                inline(&name),
+                f(sc.evidence),
+                f(sc.logic),
+                f(sc.objection),
+                f(sc.practicality),
+                f(sc.total)
+            ));
+        }
+    }
+    if full && !v.conceded.is_empty() {
+        m.push_str("\n## Conceded\n\n");
+        for c in &v.conceded {
+            m.push_str(&format!("- {}\n", inline(c)));
+        }
+    }
+    if full {
+        let reasons: Vec<_> = v
+            .scores
+            .iter()
+            .filter(|s| !s.reason.trim().is_empty())
+            .collect();
+        if !reasons.is_empty() {
+            m.push_str("\n## Why the scores\n\n");
+            for sc in reasons {
+                for r in sc.reason.split(" / ").filter(|r| !r.trim().is_empty()) {
+                    m.push_str(&format!(
+                        "- **{}:** {}\n",
+                        inline(&display_name(&Who {
+                            label: sc.label.clone(),
+                            agent: sc.agent.clone(),
+                            model: sc.model.clone(),
+                            lead: false,
+                        })),
+                        inline(r)
+                    ));
+                }
+            }
+        }
+        let finals: Vec<_> = v
+            .participants
+            .iter()
+            .filter(|p| p.failed.is_none())
+            .collect();
+        if !finals.is_empty() {
+            m.push_str("\n## Final positions\n\n");
+            for p in finals {
+                let stance = p
+                    .final_stance
+                    .map(|st| format!(" ({st:?})").to_lowercase())
+                    .unwrap_or_default();
+                let name = display_name(&Who {
+                    label: p.label.clone(),
+                    agent: p.agent.clone(),
+                    model: p.model.clone(),
+                    lead: false,
+                });
+                m.push_str(&format!(
+                    "- **{}**{stance}: {}\n",
+                    inline(&name),
+                    inline(&p.final_position)
+                ));
+            }
+        }
+    }
+    let mut judge = judged_line(v);
+    judge.push('.');
+    m.push_str(&format!("\n{}\n", inline(&judge)));
+    for p in &v.participants {
+        if let Some(f) = &p.failed {
+            m.push_str(&format!(
+                "\n{} dropped out: {}\n",
+                inline(&who(&AgentRef {
+                    agent: p.agent.clone(),
+                    model: p.model.clone(),
+                    label: p.label.clone(),
+                })),
+                inline(&truncate(f, 300))
+            ));
+        }
+    }
+    let date = run_dir
+        .and_then(run_when)
+        .map(|w| w.long)
+        .unwrap_or_default();
+    m.push_str(&crate::share::md_footer(
+        &v.run,
+        &date,
+        &people_of(v),
+        crate::share::link(run_dir).as_deref(),
+    ));
+    m
+}
+
+/// Writes `debate.md` into `dest` and returns its path.
+pub fn write_md(run_dir: &Path, v: &Verdict, dest: &Path) -> Result<PathBuf> {
+    std::fs::create_dir_all(dest)?;
+    let path = dest.join("debate.md");
+    std::fs::write(&path, markdown(Some(run_dir), v))?;
+    Ok(path)
 }
 
 pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String {
@@ -814,11 +1039,15 @@ pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String 
         String::new()
     };
     let when = run_when(run_dir);
-    let title = match v.question_summary.trim() {
-        "" => truncate(v.question.trim().lines().next().unwrap_or(""), 80),
-        s => truncate(s, 120),
-    };
-    let title = format!("Debate: {title}");
+    let title = title(v);
+    let md = markdown(Some(run_dir), v);
+    let link = crate::share::link(Some(run_dir));
+    let date = when.as_ref().map(|w| w.long.clone()).unwrap_or_default();
+    let footer = [title.clone(), format!("cadre run {}", v.run), date]
+        .into_iter()
+        .filter(|s| !s.is_empty())
+        .collect::<Vec<_>>()
+        .join(" · ");
     let mut out = TEMPLATE.to_string();
     for (slot, value) in [
         ("{{content}}", content),
@@ -828,6 +1057,14 @@ pub fn render(run_dir: &Path, v: &Verdict, elapsed_secs: Option<u64>) -> String 
         ("{{agents}}", agents_html(&people)),
         ("{{stamp}}", run_badge(v, when.as_ref(), elapsed_secs)),
         ("{{run_data}}", run_data(run_dir, v)),
+        (
+            "{{share}}",
+            crate::share::menu_html(&title, &v.run, &md, link.as_deref()),
+        ),
+        (
+            "{{print}}",
+            crate::share::print_head(&title, &v.run, &footer),
+        ),
         ("{{title}}", html_escape(&title)),
     ] {
         out = out.replace(slot, &value);

@@ -94,7 +94,7 @@ fn debate_names_the_winner_and_its_model() {
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 5));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 6));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
@@ -1040,4 +1040,331 @@ fn walk_names(p: &Path) -> Vec<String> {
         }
     }
     out
+}
+
+/// A stand-in for the GitHub CLI: logs its arguments and prints a gist URL.
+fn fake_gh(env: &mut Env) -> PathBuf {
+    let bin = env.dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let log = env.dir.join("gh.log");
+    let script = format!(
+        "#!/bin/sh\necho \"$@\" >> {}\nif [ \"$2\" = create ]; then echo https://gist.github.com/someone/abc123def; fi\n",
+        log.display()
+    );
+    let gh = bin.join("gh");
+    std::fs::write(&gh, script).unwrap();
+    use std::os::unix::fs::PermissionsExt;
+    std::fs::set_permissions(&gh, std::fs::Permissions::from_mode(0o755)).unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    env.var("PATH", &path);
+    log
+}
+
+/// Every reference in a page that would fetch from the network.
+fn fetches(html: &str) -> Vec<&str> {
+    [
+        "src=\"http",
+        "src='http",
+        "src=\"//",
+        "url(http",
+        "url(//",
+        "@import",
+        "<link rel=\"stylesheet\" href=\"http",
+    ]
+    .into_iter()
+    .filter(|p| html.contains(p))
+    .collect()
+}
+
+#[test]
+fn a_debate_renders_as_markdown_at_every_length() {
+    let env = Env::new("debate-md");
+    let mut judge = judgement("winner", "B", &[("A", 6.0), ("B", 9.0), ("C", 5.0)]);
+    judge["detail"] = json!("# Not a heading | nor a cell.");
+    let mut cfg = three_fakes(&env, judge);
+    let bad = env.fixture(
+        "bad",
+        json!({"default": {"error": "not_signed_in", "message": "please log in"}}),
+    );
+    cfg.push_str(&fake("bad", &bad));
+    env.config(&cfg);
+    let o = env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3,bad",
+        "--judge",
+        "f1",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let run = stdout_json(&o)["run"].as_str().unwrap().to_string();
+    let html = std::fs::read_to_string(stdout_json(&o)["files"][0].as_str().unwrap()).unwrap();
+    assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
+    assert!(html.contains("id=\"share-data\"") && html.contains("cadre-file"));
+
+    let md = |length: &str| {
+        let o = env.cadre(&[
+            "--json", "show", &run, "--format", "md", "--length", length, "--out", length,
+        ]);
+        assert_eq!(
+            o.status.code(),
+            Some(0),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        let v = stdout_json(&o);
+        assert!(v["files"][0]
+            .as_str()
+            .unwrap()
+            .ends_with(&format!("{length}/debate.md")));
+        std::fs::read_to_string(env.dir.join(format!("work/{length}/debate.md"))).unwrap()
+    };
+    let short = md("short");
+    for part in [
+        "# Debate: Which store should we use?\n",
+        "**Decision:** Use **SQLite** until writes outgrow one machine.",
+        "\\# Not a heading \\| nor a cell.",
+        "*Decided by the judges (1 dropped out). Won by f2 (f2-model).*",
+        "## Why\n\n1. One file is enough at this size. (f2)\n2. Migration later is cheap. (f2, f3)\n",
+        "## Counterargument\n\n- Concurrent writers will block. (f1)\n  *Answered:* Writes are rare here.\n",
+        "bad (bad-model) dropped out: NotSignedIn: please log in",
+        "\n---\n\ncadre run ",
+    ] {
+        assert!(short.contains(part), "short is missing {part}:\n{short}");
+    }
+    assert!(!short.contains("## Scores") && !short.contains("Backups need care"));
+    let page = md("page");
+    assert!(page.contains("## Counterarguments") && page.contains("*Still open:* Untested."));
+    assert!(
+        page.contains("| f2 (f2-model) | 9 | 9 | 9 | 9 | **36** |"),
+        "{page}"
+    );
+    assert!(!page.contains("## Conceded"));
+    let full = md("full");
+    for part in [
+        "## Conceded",
+        "## Why the scores",
+        "## Final positions",
+        "- **f1** (hold): Use Postgres",
+    ] {
+        assert!(full.contains(part), "full is missing {part}:\n{full}");
+    }
+
+    // A tie says so.
+    let env = Env::new("tie-md");
+    env.config(&three_fakes(
+        &env,
+        judgement("tie", "", &[("A", 8.0), ("B", 8.0), ("C", 5.0)]),
+    ));
+    let o = env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f1",
+    ]);
+    assert_eq!(o.status.code(), Some(5));
+    let o = env.cadre(&["--json", "show", "last", "--format", "md"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let md = std::fs::read_to_string(stdout_json(&o)["files"][0].as_str().unwrap()).unwrap();
+    assert!(md.contains("*Tie: no single answer won.*"), "{md}");
+}
+
+#[test]
+fn share_shows_asks_uploads_links_and_removes() {
+    let mut env = Env::new("share");
+    let log = fake_gh(&mut env);
+    let mut judge = judgement("winner", "B", &[("A", 6.0), ("B", 9.0), ("C", 5.0)]);
+    judge["detail"] = json!("Rotate the key sk-abcdefghijklmnopqrstuvwx1234 first.");
+    env.config(&three_fakes(&env, judge));
+    let o = env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f1",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let report = stdout_json(&o)["files"][0].as_str().unwrap().to_string();
+    let run_dir = PathBuf::from(stdout_json(&o)["run_dir"].as_str().unwrap());
+
+    // A dry run writes the files and uploads nothing.
+    let o = env.cadre(&["--json", "share", "last", "--dry-run"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["dry_run"], true);
+    assert_eq!(v["target"], "gist");
+    assert!(
+        v["warnings"][0]
+            .as_str()
+            .unwrap()
+            .contains("an API key (sk-abcd"),
+        "{v}"
+    );
+    let files: Vec<String> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap().to_string())
+        .collect();
+    assert!(
+        files[0].ends_with("/share/debate-which-store-should-we-use.md"),
+        "{files:?}"
+    );
+    assert!(files[1].ends_with("/share/debate-which-store-should-we-use.page.html"));
+    let page = std::fs::read_to_string(&files[1]).unwrap();
+    assert!(
+        !page.contains(" data-local") && !page.contains("id=\"rerun\""),
+        "the shared page keeps local-only parts"
+    );
+    assert!(page.contains("id=\"share-data\"") && fetches(&page).is_empty());
+    assert!(!log.exists(), "a dry run called gh");
+
+    // Without --yes, a script is refused rather than asked.
+    let o = env.cadre(&["--json", "share", "last"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(!log.exists());
+
+    let o = env.cadre(&["--json", "share", "last", "--yes"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["url"], "https://gist.github.com/someone/abc123def");
+    let called = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        called.starts_with("gist create --desc Debate: Which store should we use? (cadre run "),
+        "{called}"
+    );
+    assert!(called.find(".md").unwrap() < called.find(".page.html").unwrap());
+    let shares: Value =
+        serde_json::from_str(&std::fs::read_to_string(run_dir.join("shares.json")).unwrap())
+            .unwrap();
+    assert_eq!(shares[0]["id"], "abc123def");
+    // The page now copies its link, and its Markdown ends with it.
+    let html = std::fs::read_to_string(&report).unwrap();
+    assert!(html.contains("\"link\":\"https://gist.github.com/someone/abc123def\""));
+    assert!(html.contains("· https://gist.github.com/someone/abc123def\\n"));
+
+    let o = env.cadre(&["--json", "share", "last", "--remove"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(std::fs::read_to_string(&log)
+        .unwrap()
+        .contains("gist delete abc123def --yes"));
+    assert!(!run_dir.join("shares.json").exists());
+    assert!(std::fs::read_to_string(&report)
+        .unwrap()
+        .contains("\"link\":null"));
+    let o = env.cadre(&["--json", "share", "last", "--remove"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn share_can_upload_with_your_own_command() {
+    let env = Env::new("share-cmd");
+    let mut cfg = collab_config(&env, onepager(), None);
+    let sent = env.dir.join("sent");
+    cfg = format!(
+        "[share]\ncommand = \"cp {{md}} {sent} && echo uploaded: https://pages.example/{{run}}\"\nremove_command = \"echo gone {{url}} > {sent}.gone\"\n\n{cfg}",
+        sent = sent.display()
+    );
+    env.config(&cfg);
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+        "--format",
+        "html",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    let run = v["run"].as_str().unwrap().to_string();
+    let html = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
+    assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
+    assert!(html.contains("<meta name=\"cadre-file\" content=\"passkeys-for-sign-in\">"));
+
+    let o = env.cadre(&["--json", "share", &run, "--yes"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["url"], format!("https://pages.example/{run}"));
+    assert_eq!(v["target"], "command");
+    let md = std::fs::read_to_string(&sent).unwrap();
+    assert!(md.starts_with("# Passkeys For Sign-in"));
+    assert!(v["pages"][0].as_str().unwrap().ends_with("onepager.html"));
+
+    // The mock and one-pager kinds re-render as Markdown too.
+    let o = env.cadre(&["--json", "show", &run, "--format", "md", "--out", "md"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let md = std::fs::read_to_string(env.dir.join("work/md/onepager.md")).unwrap();
+    assert!(
+        md.trim_end()
+            .ends_with(&format!("https://pages.example/{run}")),
+        "{md}"
+    );
+
+    let o = env.cadre(&["--json", "share", &run, "--remove"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(std::fs::read_to_string(format!("{}.gone", sent.display()))
+        .unwrap()
+        .contains(&format!("gone https://pages.example/{run}")));
 }

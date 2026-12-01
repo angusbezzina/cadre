@@ -7,10 +7,12 @@ mod engine;
 mod exit;
 mod icons;
 mod limits;
+mod md;
 mod prime;
 mod recipes;
 mod report;
 mod schema;
+mod share;
 mod skill;
 mod store;
 mod structured;
@@ -72,7 +74,7 @@ enum Cmd {
         #[arg(long)]
         yes: bool,
     },
-    /// Show a finished run's result; re-render a one-pager, mock or debate report with --format or --template
+    /// Show a finished run's result; re-render its page with --length, --format (md or html) or --template
     Show {
         run: String,
         /// A debate: re-render the terminal output and debate.html at this length
@@ -108,6 +110,22 @@ enum Cmd {
         after_help = "Examples:\n  cadre rerun last\n  cadre rerun 20261127-181608-3a1d --agents claude,codex --rounds 1 --judge panel\n  cadre rerun 20261129-200000-3f2a --agents claude,codex,agy --lead codex"
     )]
     Rerun(RerunArgs),
+    /// Upload a run's page and print a link to it: a secret GitHub gist, or your `[share] command`
+    #[command(
+        after_help = "It shows what it will upload, warns about files the run read and anything that looks like a secret, and asks first.\n\nExamples:\n  cadre share last --dry-run     write the files and show what would be sent\n  cadre share last               upload after you say yes\n  cadre share last --yes --json  upload without asking\n  cadre share last --remove      take the newest link down"
+    )]
+    Share {
+        run: String,
+        /// Upload without asking
+        #[arg(long)]
+        yes: bool,
+        /// Write the files and show what would be uploaded; upload nothing
+        #[arg(long, conflicts_with = "remove")]
+        dry_run: bool,
+        /// Take the run's newest link down
+        #[arg(long)]
+        remove: bool,
+    },
     /// List recent runs
     Runs {
         #[arg(long, default_value_t = 20)]
@@ -178,6 +196,7 @@ enum SchemaName {
     Verdict,
     Collab,
     Event,
+    Share,
 }
 
 #[derive(Args)]
@@ -371,6 +390,21 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
         } => cmd_templates_export(dir, force, json),
         Cmd::Resume { run } => cmd_resume(&run, json),
         Cmd::Rerun(a) => cmd_rerun(a, json),
+        Cmd::Share {
+            run,
+            yes,
+            dry_run,
+            remove,
+        } => share::cmd(
+            share::Args {
+                run,
+                yes,
+                dry_run,
+                remove,
+                json,
+            },
+            &Config::load()?,
+        ),
         Cmd::Runs { limit } => cmd_runs(limit, json),
         Cmd::Schema { name } => {
             println!("{}", serde_json::to_string_pretty(&output_schema(name))?);
@@ -784,10 +818,10 @@ fn cmd_show(
     let v: Value = serde_json::from_str(&text)?;
     if v["kind"] == "debate" {
         let rerender = length.is_some() || format.is_some() || out.is_some();
-        if template.is_some() || matches!(format, Some(Format::Md)) {
+        if template.is_some() {
             return Err(exit(
                 USAGE,
-                "a debate re-renders as HTML only: `cadre show <run> --length short|page|full`",
+                "--template applies to one-pager and mock runs; a debate re-renders with --length and --format",
             ));
         }
         let mut verdict: debate::Verdict = match serde_json::from_value(v.clone()) {
@@ -812,7 +846,10 @@ fn cmd_show(
         if rerender {
             verdict.length = length.unwrap_or(verdict.length);
             let dest = out.unwrap_or_else(|| dir.join("out"));
-            let path = report::write(&dir, &verdict, &dest, None)?;
+            let path = match format {
+                Some(Format::Md) => report::write_md(&dir, &verdict, &dest)?,
+                _ => report::write(&dir, &verdict, &dest, None)?,
+            };
             verdict.files = vec![path.display().to_string()];
         }
         let shown = serde_json::to_value(&verdict)?;
@@ -823,10 +860,12 @@ fn cmd_show(
     }
     if format.is_some() || template.is_some() {
         let recipe = v["recipe"].as_str().unwrap_or("");
-        if !(recipe == "onepager" || (recipe == "mock" && format.is_none())) {
+        if !(recipe == "onepager" || recipe == "mock")
+            || (template.is_some() && format == Some(Format::Md))
+        {
             return Err(exit(
                 USAGE,
-                "--format applies to one-pager runs, and --template to one-pager and mock runs",
+                "--format applies to debate, one-pager and mock runs, and --template to one-pager and mock pages in HTML",
             ));
         }
         if let Some(t) = &template {
@@ -836,35 +875,20 @@ fn cmd_show(
         let content: Value = serde_json::from_str(&std::fs::read_to_string(
             dir.join("out").join("content.json"),
         )?)?;
-        let lead = v["lead"]["label"].as_str().unwrap_or("");
-        let participants: Vec<recipes::Who> = v["participants"]
-            .as_array()
-            .into_iter()
-            .flatten()
-            .filter(|p| !p["draft"].as_str().unwrap_or("").starts_with("failed"))
-            .filter_map(|p| {
-                Some(recipes::Who {
-                    label: p["label"].as_str()?.to_string(),
-                    agent: p["agent"].as_str()?.to_string(),
-                    model: p["model"].as_str().map(String::from),
-                    lead: p["label"].as_str() == Some(lead),
-                })
-            })
-            .collect();
-        let opts = recipes::EmitOpts {
-            format: format.unwrap_or(Format::Html),
-            template,
-            date: util::long_date(),
-            run: v["run"].as_str().unwrap_or("").to_string(),
-            elapsed_secs: None,
-            participants,
-            run_dir: Some(dir.clone()),
-        };
+        let opts = recipes::EmitOpts::for_run(&dir, &v, format.unwrap_or(Format::Html), template);
         let dest = out.unwrap_or_else(|| dir.join("out"));
         std::fs::create_dir_all(&dest)?;
-        let files = recipes::get(recipe)
-            .expect("built-in")
-            .emit(&content, &dest, &opts)?;
+        let r = recipes::get(recipe).expect("built-in");
+        let files = if opts.format == Format::Md {
+            let md = r
+                .markdown(&content, &opts)
+                .ok_or_else(|| exit(USAGE, format!("a {recipe} has no Markdown form")))?;
+            let path = dest.join(format!("{recipe}.md"));
+            std::fs::write(&path, md)?;
+            vec![path]
+        } else {
+            r.emit(&content, &dest, &opts)?
+        };
         let r = json!({"schemaVersion": store::SCHEMA_VERSION, "files": files});
         print(&r, json, || {
             for f in &files {
@@ -1342,6 +1366,17 @@ fn output_schema(name: SchemaName) -> Value {
                 "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"}, "trimmed": {"type": "boolean"},
                 "class": {"enum": ["not_installed", "not_signed_in", "rate_limited", "timeout", "bad_output", "cancelled", "failed"]},
                 "message": str_, "model": nullable, "outcome": any, "winner": any
+            }
+        }),
+        SchemaName::Share => json!({
+            "$schema": "https://json-schema.org/draft/2020-12/schema",
+            "title": "cadre share result (an upload, a --dry-run, or a --remove)",
+            "type": "object",
+            "required": ["schemaVersion", "run"],
+            "properties": {
+                "schemaVersion": {"const": store::SCHEMA_VERSION}, "run": str_,
+                "url": nullable, "target": {"enum": ["gist", "command"]}, "dry_run": {"type": "boolean"},
+                "files": strs, "warnings": strs, "pages": strs, "removed": str_
             }
         }),
     }

@@ -1,4 +1,4 @@
-<style>
+<style data-local>
 /* The re-run button in the run badge, shown by the script below only when the
    dialog can work. */
 .run:has(.rerun:not([hidden])) { padding-right: 0.2rem; }
@@ -105,7 +105,7 @@
 }
 @media print { .rerun, .rerun-dialog { display: none !important; } }
 </style>
-<dialog class="rerun-dialog" id="rerun" aria-labelledby="rerun-title">
+<dialog class="rerun-dialog" id="rerun" aria-labelledby="rerun-title" data-local>
   <form method="dialog" class="rerun-form">
     <header>
       <h2 id="rerun-title">Run this again</h2>
@@ -126,8 +126,8 @@
     </footer>
   </form>
 </dialog>
-<script type="application/json" id="run-data">{{run_data}}</script>
-<script>
+<script type="application/json" id="run-data" data-local>{{run_data}}</script>
+<script data-local>
 (function () {
   // The re-run dialog: start from the run's settings, build the command.
   var data;

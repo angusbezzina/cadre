@@ -67,42 +67,6 @@ const GUIDANCE: &str = "Content rules:
 - Realistic content: real names, numbers and copy for the product, never lorem ipsum or placeholder labels.
 - title: a name of two to four words. notes: one or two sentences on what the mock shows and what it leaves out.";
 
-/// External references that would make the page fetch something.
-pub fn external_refs(html: &str) -> Vec<String> {
-    let lower = html.to_lowercase();
-    let mut found = Vec::new();
-    let remote = |rest: &str| {
-        let r = rest.trim_start_matches(['"', '\'', ' ']);
-        r.starts_with("http://") || r.starts_with("https://") || r.starts_with("//")
-    };
-    for attr in ["src=", "srcset=", "href=", "url("] {
-        let mut from = 0;
-        while let Some(i) = lower[from..].find(attr) {
-            let at = from + i + attr.len();
-            let is_anchor = attr == "href=" && {
-                let tag_start = lower[..at].rfind('<').unwrap_or(0);
-                lower[tag_start..].starts_with("<a ")
-            };
-            if remote(&lower[at..]) && !is_anchor {
-                found.push(snippet(&lower, at));
-            }
-            from = at;
-        }
-    }
-    if lower.contains("@import") {
-        found.push("@import".into());
-    }
-    found
-}
-
-fn snippet(s: &str, at: usize) -> String {
-    let mut end = (at + 60).min(s.len());
-    while !s.is_char_boundary(end) {
-        end -= 1;
-    }
-    s[at..end].to_string()
-}
-
 /// What a screen fragment must not carry, one sentence per problem.
 fn fragment_problems(html: &str) -> Vec<String> {
     let lower = html.to_lowercase();
@@ -123,7 +87,7 @@ fn fragment_problems(html: &str) -> Vec<String> {
     if has_event_handler(&lower) {
         f.push("has an on* event attribute; screens carry no script".into());
     }
-    let refs = external_refs(html);
+    let refs = crate::share::external_refs(html);
     if !refs.is_empty() {
         f.push(format!(
             "fetches from the network ({}); draw it inline",
@@ -250,6 +214,19 @@ impl Recipe for MockRecipe {
             Err(_) => serde_json::to_string_pretty(v).unwrap_or_default(),
         }
     }
+    fn markdown(&self, v: &Value, opts: &EmitOpts) -> Option<String> {
+        let m: Mock = serde_json::from_value(v.clone()).ok()?;
+        Some(markdown(&m, opts))
+    }
+    fn html(&self, v: &Value, opts: &EmitOpts) -> Result<Option<String>> {
+        let m: Mock = serde_json::from_value(v.clone())?;
+        let template = match &opts.template {
+            Some(t) => std::fs::read_to_string(t)
+                .with_context(|| format!("reading template {}", t.display()))?,
+            None => TEMPLATE.to_string(),
+        };
+        Ok(Some(render(&template, &m, opts)))
+    }
     fn emit(&self, v: &Value, dir: &Path, opts: &EmitOpts) -> Result<Vec<PathBuf>> {
         let m: Mock = serde_json::from_value(v.clone())?;
         let template = match &opts.template {
@@ -296,6 +273,57 @@ fn avatars(people: &[Who]) -> String {
     super::faces(&items, "Made by")
 }
 
+fn byline(opts: &EmitOpts) -> String {
+    let names: Vec<String> = opts.participants.iter().map(super::display_name).collect();
+    let mut b = String::from("Written with cadre");
+    if !names.is_empty() {
+        b.push_str(&format!(" by {}", names.join(", ")));
+    }
+    if !opts.date.is_empty() {
+        b.push_str(&format!(", {}", opts.date));
+    }
+    b
+}
+
+/// The mock as Markdown: what it is and what each screen shows. The screens
+/// themselves are in the HTML.
+pub fn markdown(m: &Mock, opts: &EmitOpts) -> String {
+    use crate::md::{block, inline};
+    let mut md = format!("# {}\n\n", inline(&m.title));
+    if !opts.participants.is_empty() {
+        md.push_str(&format!("*{}*\n\n", inline(&byline(opts))));
+    }
+    let shell = match m.shell {
+        Shell::Web => "A web app in a browser",
+        Shell::Desktop => "A desktop app window",
+        Shell::Mobile => "A phone app",
+    };
+    md.push_str(&format!(
+        "**Mock UI:** {shell}, {} screen{}.\n\n",
+        m.screens.len(),
+        if m.screens.len() == 1 { "" } else { "s" }
+    ));
+    if !m.notes.trim().is_empty() {
+        md.push_str(&format!("{}\n\n", block(&m.notes)));
+    }
+    md.push_str("## Screens\n\n");
+    for (i, s) in m.screens.iter().take(MAX_SCREENS).enumerate() {
+        let path = match s.path.trim() {
+            "" => String::new(),
+            p => format!(" (`{}`)", p.replace('`', "'")),
+        };
+        md.push_str(&format!(
+            "{}. **{}**{path}: {}\n",
+            i + 1,
+            inline(&s.name),
+            inline(&s.state)
+        ));
+    }
+    md.push_str("\nThe screens themselves are drawn in the mock's HTML page.\n");
+    md.push_str(&opts.md_footer());
+    md
+}
+
 pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
     let mut tabs =
         String::from("<div class=\"tabs-row\" role=\"radiogroup\" aria-label=\"Screens\">");
@@ -332,17 +360,7 @@ pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
         ));
     }
     tabs.push_str("</div>");
-    let byline = {
-        let names: Vec<String> = opts.participants.iter().map(super::display_name).collect();
-        let mut b = String::from("Written with cadre");
-        if !names.is_empty() {
-            b.push_str(&format!(" by {}", names.join(", ")));
-        }
-        if !opts.date.is_empty() {
-            b.push_str(&format!(", {}", opts.date));
-        }
-        b
-    };
+    let byline = byline(opts);
     let mut out = template.to_string();
     for (slot, value) in [
         ("{{shell}}", m.shell.as_str().to_string()),
@@ -356,6 +374,11 @@ pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
         ("{{stamp}}", html_escape(&super::stamp(opts))),
         ("{{badge}}", super::badge(opts)),
         ("{{rerun}}", super::rerun_html(opts)),
+        (
+            "{{share}}",
+            opts.share_html(m.title.trim(), &markdown(m, opts)),
+        ),
+        ("{{print}}", opts.print_head(m.title.trim())),
         ("{{avatars}}", avatars(&opts.participants)),
         ("{{byline}}", html_escape(&byline)),
         ("{{title}}", html_escape(m.title.trim())),
@@ -378,23 +401,6 @@ mod tests {
     }
 
     #[test]
-    fn finds_external_requests() {
-        assert_eq!(external_refs("<img src=\"https://cdn.x/y.png\">").len(), 1);
-        assert_eq!(
-            external_refs("<link rel=stylesheet href='//fonts.x/css'>").len(),
-            1
-        );
-        assert_eq!(
-            external_refs("<div style=\"background:url(https://x/y.png)\">").len(),
-            1
-        );
-        assert!(external_refs(
-            "<a href=\"https://example.com\">ok</a><img src=\"data:image/png;base64,AA\">"
-        )
-        .is_empty());
-    }
-
-    #[test]
     fn fragments_are_markup_only() {
         assert!(MockRecipe
             .machine_checks(&mock(
@@ -413,6 +419,50 @@ mod tests {
         assert!(MockRecipe
             .machine_checks(&mock("<p>Turn on notifications</p>"))
             .is_empty());
+    }
+
+    #[test]
+    fn markdown_lists_every_screen() {
+        let m: Mock = serde_json::from_value(serde_json::json!({
+            "title": "Billing", "shell": "web", "notes": "Plans and the danger zone.",
+            "screens": [
+                {"name": "Plan", "state": "The current plan.", "path": "/billing", "html": "<div class=app>a</div>"},
+                {"name": "Cancel", "state": "# Confirm | cancel.", "path": "", "html": "<div class=app>b</div>"},
+                {"name": "Empty", "state": "No invoices yet.", "path": "/billing/invoices", "html": "<div class=app>c</div>"}
+            ]
+        }))
+        .unwrap();
+        let opts = EmitOpts {
+            format: Format::Md,
+            template: None,
+            date: "1 January 2027".into(),
+            run: "r1".into(),
+            elapsed_secs: None,
+            participants: vec![Who {
+                label: "A".into(),
+                agent: "claude".into(),
+                model: Some("opus".into()),
+                lead: true,
+            }],
+            run_dir: None,
+        };
+        let md = markdown(&m, &opts);
+        for part in [
+            "# Billing\n",
+            "*Written with cadre by claude, 1 January 2027*",
+            "**Mock UI:** A web app in a browser, 3 screens.",
+            "Plans and the danger zone.",
+            "## Screens\n\n1. **Plan** (`/billing`): The current plan.\n",
+            "2. **Cancel**: \\# Confirm \\| cancel.\n",
+            "3. **Empty** (`/billing/invoices`): No invoices yet.\n",
+            "drawn in the mock's HTML page",
+            "\n---\n\ncadre run r1 · 1 January 2027 · claude (opus)\n",
+        ] {
+            assert!(md.contains(part), "missing {part} in\n{md}");
+        }
+        let html = render(TEMPLATE, &m, &opts);
+        assert_eq!(crate::share::external_refs(&html), Vec::<String>::new());
+        assert!(html.contains("class=\"share\"") && html.contains("cadre-file"));
     }
 
     #[test]

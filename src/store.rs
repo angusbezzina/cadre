@@ -16,7 +16,7 @@ use std::sync::Mutex;
 /// 5: one-pager content groups each reason's evidence by participant
 /// (`perspectives`, each with a one-line `gist` and its `claims`); content
 /// written before 5 still renders.
-pub const SCHEMA_VERSION: u32 = 5;
+pub const SCHEMA_VERSION: u32 = 6;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ContextDoc {

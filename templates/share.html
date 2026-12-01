@@ -1,0 +1,334 @@
+<div class="share" data-share>
+<button type="button" class="share-btn" id="share-btn" aria-haspopup="menu" aria-expanded="false" aria-controls="share-menu"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 9.8V1.9M5.3 4.5 8 1.8l2.7 2.7"/><path d="M5.4 6.6H4a1 1 0 0 0-1 1v5.6a1 1 0 0 0 1 1h8a1 1 0 0 0 1-1V7.6a1 1 0 0 0-1-1h-1.4"/></svg><span>Share</span></button>
+<ul class="share-menu" id="share-menu" role="menu" aria-labelledby="share-btn" hidden>
+<li role="none"><button type="button" role="menuitem" tabindex="-1" data-act="copy-md"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect x="5.25" y="5.25" width="8.5" height="8.5" rx="1.5"/><path d="M10.75 5.25V3.75a1.5 1.5 0 0 0-1.5-1.5h-5.5a1.5 1.5 0 0 0-1.5 1.5v5.5a1.5 1.5 0 0 0 1.5 1.5h1.5"/></svg><span class="sm-label">Copy as Markdown</span><span class="sm-hint">For a doc, an issue or a chat</span></button></li>
+<li role="none"><button type="button" role="menuitem" tabindex="-1" data-act="download"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 2v8M4.8 7 8 10.2 11.2 7"/><path d="M2.5 10.5v1.75c0 .83.67 1.5 1.5 1.5h8c.83 0 1.5-.67 1.5-1.5V10.5"/></svg><span class="sm-label">Download page</span><span class="sm-hint">One file that opens anywhere</span></button></li>
+<li role="none"><button type="button" role="menuitem" tabindex="-1" data-act="pdf"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M4.5 5.5v-3h7v3"/><rect x="2" y="5.5" width="12" height="5.5" rx="1.2"/><path d="M4.5 9h7v4.5h-7z"/></svg><span class="sm-label">Save as PDF</span><span class="sm-hint">Through the print dialog</span></button></li>
+<li role="none" hidden><button type="button" role="menuitem" tabindex="-1" data-act="native"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><circle cx="11.75" cy="3.75" r="1.75"/><circle cx="4.25" cy="8" r="1.75"/><circle cx="11.75" cy="12.25" r="1.75"/><path d="m5.8 7.1 4.4-2.5M5.8 8.9l4.4 2.5"/></svg><span class="sm-label">Share…</span><span class="sm-hint">The Markdown, with an app on this device</span></button></li>
+<li role="separator" class="sm-rule"></li>
+<li role="none" data-local><button type="button" role="menuitem" tabindex="-1" data-act="get-link"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.83 2.83 0 0 0-4-4l-.6.6"/><path d="M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.83 2.83 0 0 0 4 4l.6-.6"/></svg><span class="sm-label">Get a link…</span><span class="sm-hint">Upload it with <code>cadre share</code></span></button></li>
+<li role="none" hidden><button type="button" role="menuitem" tabindex="-1" data-act="copy-link"><svg viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M6.8 9.2a2.8 2.8 0 0 0 4 0l2-2a2.83 2.83 0 0 0-4-4l-.6.6"/><path d="M9.2 6.8a2.8 2.8 0 0 0-4 0l-2 2a2.83 2.83 0 0 0 4 4l.6-.6"/></svg><span class="sm-label">Copy link</span><span class="sm-hint" data-link-host></span></button></li>
+</ul>
+<span class="share-status" role="status" aria-live="polite"></span>
+</div>
+<dialog class="share-dialog" id="share-link" aria-labelledby="share-link-title" data-local>
+  <form method="dialog" class="sh-form">
+    <header>
+      <h2 id="share-link-title">Get a link to this page</h2>
+      <p class="sh-sub">A saved page can't upload itself. Run this in a terminal; cadre shows what it will upload and asks before it does.</p>
+    </header>
+    <pre class="sh-cmd"><code data-cmd></code></pre>
+    <p class="sh-note">By default it makes a secret GitHub gist with the page's Markdown and HTML. Anyone with the link can read it; nobody can find it without the link. <code data-remove></code> takes it down.</p>
+    <footer>
+      <button class="sh-btn" value="close">Close</button>
+      <button type="button" class="sh-btn primary" data-copy>Copy command</button>
+    </footer>
+  </form>
+</dialog>
+<script type="application/json" id="share-data">{{share_data}}</script>
+<style>
+/* Share: copy the Markdown, download a clean copy, save a PDF, or get a link.
+   Its classes carry share- or sh- so they never touch a mock's own kit. */
+.share { position: relative; display: inline-flex; }
+/* The header animates in, which makes it a layer of its own: lift that
+   layer so the open menu sits above the page below it. */
+:has(> [data-share]) { position: relative; z-index: 20; }
+.share-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.75rem 0.28rem 0.6rem;
+  border: 1px solid color-mix(in oklab, var(--ink) 16%, var(--sheet));
+  border-radius: 999px;
+  background: var(--sheet);
+  color: var(--ink);
+  font: 600 var(--size-small)/1.2 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease-settle), border-color 0.2s var(--ease-settle);
+}
+.share-btn:hover, .share-btn[aria-expanded="true"] { background: color-mix(in oklab, var(--ink) 6%, var(--sheet)); border-color: color-mix(in oklab, var(--ink) 26%, var(--sheet)); }
+.share-btn:focus-visible, .share-menu [role="menuitem"]:focus-visible, .sh-btn:focus-visible { outline: 2px solid var(--focus, var(--ask)); outline-offset: 2px; }
+.share-btn svg { width: 0.95rem; height: 0.95rem; flex: none; color: var(--ink-soft); }
+.share-menu {
+  position: absolute;
+  z-index: 30;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  width: max-content;
+  min-width: 16.5rem;
+  max-width: calc(100vw - 2rem);
+  margin: 0;
+  padding: 0.35rem;
+  list-style: none;
+  border: 1px solid color-mix(in oklab, var(--ink) 14%, var(--sheet));
+  border-radius: 12px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 18px 44px -18px oklch(0.1 0.02 160 / 0.5), 0 2px 6px -2px oklch(0.1 0.02 160 / 0.12);
+  transform-origin: top right;
+  animation: sh-pop 0.18s var(--ease-settle);
+}
+.share-menu[hidden], .share-menu li[hidden] { display: none; }
+@keyframes sh-pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.share-menu [role="menuitem"] {
+  display: grid;
+  grid-template-columns: 1.1rem minmax(0, 1fr);
+  grid-template-areas: "icon label" ". hint";
+  column-gap: 0.7rem;
+  row-gap: 0.05rem;
+  align-items: center;
+  width: 100%;
+  padding: 0.5rem 0.65rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  text-align: left;
+  font: inherit;
+  cursor: pointer;
+}
+.share-menu [role="menuitem"]:hover, .share-menu [role="menuitem"]:focus { background: color-mix(in oklab, var(--ask) 12%, var(--sheet)); outline: none; }
+.share-menu [role="menuitem"]:focus-visible { outline-offset: -2px; }
+.share-menu [role="menuitem"] svg { grid-area: icon; width: 1.05rem; height: 1.05rem; color: var(--ink-soft); }
+.sm-label { grid-area: label; font: 600 var(--size-small)/1.3 var(--font-ui); }
+.sm-hint { grid-area: hint; font: 0.75rem/1.35 var(--font-ui); color: var(--ink-soft); }
+.sm-hint code { font: 0.7rem/1 var(--font-code); }
+.sm-rule { height: 1px; margin: 0.3rem 0.5rem; background: color-mix(in oklab, var(--ink) 10%, var(--sheet)); }
+.share-status {
+  position: absolute;
+  z-index: 31;
+  top: calc(100% + 0.45rem);
+  right: 0;
+  padding: 0.35rem 0.7rem;
+  border-radius: 7px;
+  background: var(--ink);
+  color: var(--sheet);
+  font: 600 0.75rem/1.2 var(--font-ui);
+  white-space: nowrap;
+  pointer-events: none;
+  opacity: 0;
+  transform: translateY(-3px);
+  transition: opacity 0.2s ease, transform 0.25s var(--ease-settle);
+}
+.share-status:not(:empty) { opacity: 1; transform: none; }
+.share-dialog {
+  font-family: var(--font-ui);
+  width: min(31rem, calc(100vw - 2rem));
+  padding: 0;
+  border: 1px solid color-mix(in oklab, var(--ink) 14%, var(--sheet));
+  border-radius: 14px;
+  background: var(--sheet);
+  color: var(--ink);
+  box-shadow: 0 30px 80px -30px oklch(0.1 0.02 160 / 0.65);
+}
+.share-dialog::backdrop { background: oklch(0.2 0.02 160 / 0.4); backdrop-filter: blur(3px); }
+.share-dialog[open] { animation: sh-rise 0.35s var(--ease-settle); }
+@keyframes sh-rise { from { opacity: 0; transform: translateY(10px) scale(0.98); } }
+.sh-form { display: grid; gap: 1rem; padding: 1.5rem 1.5rem 1.25rem; }
+.sh-form h2 { margin: 0; font: 700 1.2rem/1.25 var(--font-display); letter-spacing: -0.01em; color: var(--ink); }
+.sh-sub, .sh-note { margin: 0.3rem 0 0; font-size: var(--size-small); line-height: 1.45; color: var(--ink-soft); }
+.sh-note { margin: 0; }
+.sh-note code { font: 0.8em/1 var(--font-code); }
+.sh-cmd {
+  margin: 0;
+  padding: 0.75rem 0.9rem;
+  border-radius: 8px;
+  background: color-mix(in oklab, var(--ink) 7%, var(--sheet));
+  font: var(--size-small)/1.5 var(--font-code);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.sh-form footer { display: flex; justify-content: flex-end; gap: 0.5rem; }
+.sh-btn {
+  padding: 0.6rem 1rem;
+  border: 1px solid color-mix(in oklab, var(--ink) 16%, var(--sheet));
+  border-radius: 8px;
+  background: transparent;
+  color: var(--ink);
+  font: 600 var(--size-small)/1 var(--font-ui);
+  cursor: pointer;
+  transition: background-color 0.2s var(--ease-settle);
+}
+.sh-btn:hover { background: color-mix(in oklab, var(--ink) 6%, var(--sheet)); }
+.sh-btn.primary { background: var(--ask); border-color: var(--ask); color: var(--sheet); }
+.sh-btn.primary:hover { background: color-mix(in oklab, var(--ask) 88%, var(--ink)); }
+@media (prefers-reduced-motion: reduce) {
+  .share-menu, .share-dialog[open] { animation: none; }
+  .share-status { transition: none; }
+}
+@media print { .share, .share-dialog { display: none !important; } }
+</style>
+<script>
+(function () {
+  // The Share menu. Everything it offers works from the saved file alone,
+  // except a link, which needs `cadre share` in a terminal.
+  var data;
+  try { data = JSON.parse(document.getElementById("share-data").textContent); } catch (e) { return; }
+  var box = document.querySelector("[data-share]");
+  if (!data || !box) return;
+  var btn = box.querySelector(".share-btn"), menu = box.querySelector(".share-menu"), status = box.querySelector(".share-status");
+  var dlg = document.getElementById("share-link");
+  var item = function (act) { return menu.querySelector('[data-act="' + act + '"]'); };
+  var row = function (act) { var b = item(act); return b ? b.parentNode : null; };
+
+  // What the page's own scripts change once it loads, so a downloaded copy
+  // can start as the file did.
+  var when = document.querySelector("time.when"), whenText = when ? when.textContent : null, opened = [];
+  var record = function () { opened = [].map.call(document.querySelectorAll("details"), function (d) { return d.open; }); };
+  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", record); else record();
+
+  var rows = [].map.call(menu.querySelectorAll("li"), function (li) { return li.hidden; });
+  if (navigator.share && (!navigator.canShare || navigator.canShare({ text: "x" }))) row("native").hidden = false;
+  if (data.link) {
+    if (row("get-link")) row("get-link").hidden = true;
+    row("copy-link").hidden = false;
+    menu.querySelector("[data-link-host]").textContent = data.link.replace(/^https?:\/\//, "");
+  } else if (row("get-link") && (!data.run || !dlg || typeof dlg.showModal !== "function")) {
+    row("get-link").hidden = true;
+  }
+  menu.querySelector(".sm-rule").hidden = (!row("get-link") || row("get-link").hidden) && row("copy-link").hidden;
+
+  function items() {
+    return [].filter.call(menu.querySelectorAll('[role="menuitem"]'), function (b) { return !b.parentNode.hidden; });
+  }
+  function open(last) {
+    menu.hidden = false;
+    btn.setAttribute("aria-expanded", "true");
+    var xs = items();
+    xs[last ? xs.length - 1 : 0].focus();
+  }
+  function close(refocus) {
+    if (menu.hidden) return;
+    menu.hidden = true;
+    btn.setAttribute("aria-expanded", "false");
+    if (refocus) btn.focus();
+  }
+  btn.addEventListener("click", function () { if (menu.hidden) open(false); else close(false); });
+  btn.addEventListener("keydown", function (e) {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); open(e.key === "ArrowUp"); }
+  });
+  menu.addEventListener("keydown", function (e) {
+    var xs = items(), i = xs.indexOf(document.activeElement), to = null;
+    if (e.key === "ArrowDown") to = xs[(i + 1) % xs.length];
+    else if (e.key === "ArrowUp") to = xs[(i - 1 + xs.length) % xs.length];
+    else if (e.key === "Home") to = xs[0];
+    else if (e.key === "End") to = xs[xs.length - 1];
+    else if (e.key === "Escape") { e.preventDefault(); close(true); return; }
+    else if (e.key === "Tab") { close(false); return; }
+    if (to) { e.preventDefault(); to.focus(); }
+  });
+  document.addEventListener("click", function (e) { if (!box.contains(e.target)) close(false); });
+
+  var timer;
+  function say(text) {
+    status.textContent = text;
+    clearTimeout(timer);
+    timer = setTimeout(function () { status.textContent = ""; }, 2200);
+  }
+  function copy(text, done) {
+    var fallback = function () {
+      var ta = document.createElement("textarea");
+      ta.value = text;
+      ta.setAttribute("readonly", "");
+      ta.style.cssText = "position:fixed;top:0;left:0;opacity:0";
+      document.body.appendChild(ta);
+      ta.select();
+      var ok = false;
+      try { ok = document.execCommand("copy"); } catch (e) {}
+      ta.remove();
+      btn.focus();
+      say(ok ? done : "The browser would not copy");
+    };
+    if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(function () { say(done); }, fallback);
+    else fallback();
+  }
+
+  // The page as the file was written: no local-only controls, nothing the
+  // scripts added, every disclosure as it started.
+  function clean() {
+    var root = document.documentElement.cloneNode(true);
+    root.querySelectorAll("details").forEach(function (d, i) {
+      if (i < opened.length) d.open = opened[i];
+      if (d.open) d.setAttribute("open", ""); else d.removeAttribute("open");
+    });
+    root.querySelectorAll(".share-menu li").forEach(function (li, i) {
+      if (rows[i]) li.setAttribute("hidden", ""); else li.removeAttribute("hidden");
+    });
+    var host = root.querySelector("[data-link-host]");
+    if (host) host.textContent = "";
+    root.querySelectorAll("[data-local], [data-print-only]").forEach(function (el) { el.remove(); });
+    var tidy = function (el) { if (!el.getAttribute("class")) el.removeAttribute("class"); if (!el.getAttribute("style")) el.removeAttribute("style"); };
+    root.classList.remove("anim");
+    root.removeAttribute("data-theme");
+    tidy(root);
+    root.querySelectorAll(".reveal, .seen").forEach(function (el) {
+      el.classList.remove("reveal", "seen");
+      el.style.removeProperty("--reveal-delay");
+      tidy(el);
+    });
+    var t = root.querySelector("time.when");
+    if (t && whenText !== null) t.textContent = whenText;
+    var theme = root.querySelector("button.theme");
+    if (theme) {
+      theme.setAttribute("data-mode", "system");
+      theme.setAttribute("title", "Theme: system");
+      theme.setAttribute("aria-label", "Theme: system. Switch to light");
+    }
+    var m = root.querySelector(".share-menu");
+    if (m) m.setAttribute("hidden", "");
+    var b = root.querySelector(".share-btn");
+    if (b) b.setAttribute("aria-expanded", "false");
+    var s = root.querySelector(".share-status");
+    if (s) s.textContent = "";
+    return "<!doctype html>\n" + root.outerHTML + "\n";
+  }
+
+  var acts = {
+    "copy-md": function () { copy(data.md, "Markdown copied"); },
+    "download": function () {
+      var a = document.createElement("a");
+      a.href = URL.createObjectURL(new Blob([clean()], { type: "text/html" }));
+      a.download = data.file + ".html";
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(function () { URL.revokeObjectURL(a.href); }, 10000);
+      say("Saved " + data.file + ".html");
+    },
+    "pdf": function () { setTimeout(function () { window.print(); }, 50); },
+    "native": function () { navigator.share({ title: data.title, text: data.md }).catch(function () {}); },
+    "get-link": function () { dlg.showModal(); },
+    "copy-link": function () { copy(data.link, "Link copied"); }
+  };
+  menu.addEventListener("click", function (e) {
+    var b = e.target.closest("[data-act]");
+    if (!b) return;
+    close(b.dataset.act !== "get-link");
+    acts[b.dataset.act]();
+  });
+
+  if (dlg && data.run) {
+    dlg.querySelector("[data-cmd]").textContent = "cadre share " + data.run;
+    dlg.querySelector("[data-remove]").textContent = "cadre share " + data.run + " --remove";
+    var copyCmd = dlg.querySelector("[data-copy]");
+    dlg.addEventListener("click", function (e) { if (e.target === dlg) dlg.close(); });
+    copyCmd.addEventListener("click", function () {
+      var text = dlg.querySelector("[data-cmd]").textContent;
+      var done = function () {
+        copyCmd.textContent = "Copied";
+        setTimeout(function () { copyCmd.textContent = "Copy command"; }, 1600);
+      };
+      var fallback = function () {
+        var r = document.createRange();
+        r.selectNodeContents(dlg.querySelector("[data-cmd]"));
+        var sel = getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        if (document.execCommand("copy")) done();
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+      else fallback();
+    });
+  }
+})();
+</script>

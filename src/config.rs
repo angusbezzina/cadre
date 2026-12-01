@@ -34,6 +34,15 @@ struct FileConfig {
     limits: BTreeMap<String, usize>,
     #[serde(default)]
     agents: BTreeMap<String, toml::Table>,
+    share: Option<ShareConfig>,
+}
+
+/// `[share]`: where `cadre share` uploads instead of a secret GitHub gist.
+#[derive(Deserialize, Default)]
+#[serde(deny_unknown_fields)]
+struct ShareConfig {
+    command: Option<String>,
+    remove_command: Option<String>,
 }
 
 pub struct Config {
@@ -54,6 +63,10 @@ pub struct Config {
     /// Agents defined or changed in a config file rather than only built in.
     pub user_defined: BTreeSet<String>,
     pub user_path: PathBuf,
+    /// `[share] command`: uploads `{md}` and `{html}` and prints the link.
+    pub share_command: Option<String>,
+    /// `[share] remove_command`: takes `{url}` down again.
+    pub share_remove_command: Option<String>,
 }
 
 pub fn user_config_path() -> PathBuf {
@@ -101,6 +114,8 @@ impl Config {
             agents: BTreeMap::new(),
             user_defined: BTreeSet::new(),
             user_path,
+            share_command: None,
+            share_remove_command: None,
         };
         for (path, l) in layers {
             if l.roster.is_some() {
@@ -129,6 +144,14 @@ impl Config {
             }
             if let Some(len) = l.length {
                 cfg.length = len;
+            }
+            if let Some(sh) = l.share {
+                if sh.command.is_some() {
+                    cfg.share_command = sh.command;
+                }
+                if sh.remove_command.is_some() {
+                    cfg.share_remove_command = sh.remove_command;
+                }
             }
             for (k, n) in l.limits {
                 cfg.limits
