@@ -64,6 +64,9 @@
   /* The run badge: a yellow stamp. */
   --stamp: oklch(0.92 0.085 95);
   --stamp-edge: oklch(0.76 0.13 88);
+  /* The Share button: the run badge's shape, in orange. */
+  --act: oklch(0.56 0.15 50);
+  --acting: oklch(0.92 0.06 62);
   /* A counterargument that was answered, and one still open. */
   --answered: oklch(0.47 0.12 155);
   --open: oklch(0.55 0.14 60);
@@ -105,6 +108,8 @@
     --wash: 88%;
     --stamp: oklch(0.42 0.075 88);
     --stamp-edge: oklch(0.62 0.11 88);
+    --act: oklch(0.80 0.12 60);
+    --acting: oklch(0.43 0.095 52);
     --answered: oklch(0.81 0.13 155);
     --open: oklch(0.83 0.13 75);
     --rule: oklch(0.55 0.028 72);
@@ -133,6 +138,8 @@
     --wash: 88%;
     --stamp: oklch(0.42 0.075 88);
     --stamp-edge: oklch(0.62 0.11 88);
+    --act: oklch(0.80 0.12 60);
+    --acting: oklch(0.43 0.095 52);
     --answered: oklch(0.81 0.13 155);
     --open: oklch(0.83 0.13 75);
     --rule: oklch(0.55 0.028 72);
@@ -209,8 +216,9 @@ ol, ul { padding: 0; list-style: none; }
 .agents .name { color: var(--ink); font-weight: 600; }
 .agents .model { font-style: italic; }
 /* The run badge: when the debate ran, and a way to run it again. */
+/* The run badge and the Share button, side by side at the row's end. */
+.stamps { margin-left: auto; display: flex; align-items: stretch; gap: 0.5rem; }
 .run {
-  margin-left: auto;
   display: inline-flex;
   align-items: center;
   gap: 0.3rem;
@@ -452,7 +460,8 @@ ol, ul { padding: 0; list-style: none; }
 }
 .outcome-line dd { margin: 0; font-size: 0.95rem; color: var(--ink); }
 .outcome-line dd strong { font-weight: 650; }
-.outcome-line .who { font-weight: 650; display: inline-flex; align-items: center; gap: 0.4rem; vertical-align: -0.05em; }
+.outcome-line dd:has(> .who) { display: flex; flex-wrap: wrap; align-items: center; gap: 0.1rem 0.35rem; }
+.outcome-line .who { font-weight: 650; display: inline-flex; align-items: center; gap: 0.4rem; }
 .outcome-line .model, .outcome-line .of { color: color-mix(in oklab, var(--ink) 68%, var(--decided)); }
 .outcome-line .model { font-style: italic; }
 .toc { margin-top: 0.9rem; }
@@ -582,7 +591,7 @@ details > ol { list-style: decimal; }
   .board > section > *, .board > section > h2 { grid-column: 1; grid-row: auto; }
   .board > section > h2 { margin-bottom: 0.5rem; }
   :root { --pad: 1.25rem; --bleed: 0.85rem; --edge: 1rem; }
-  .run { margin-left: 0; }
+  .stamps { margin-left: 0; }
   .rerun-row { grid-template-columns: 1fr; }
   .badge { margin-left: 0; }
   .scores th:nth-child(n+2):nth-child(-n+5), .scores td:nth-child(n+2):nth-child(-n+5) { display: none; }
@@ -696,8 +705,7 @@ details[open] > :not(summary) { animation: rise 0.35s var(--ease-settle); }
   <h1>{{title}}</h1>
   <button class="theme" type="button" data-mode="system" aria-label="Theme: system. Switch to light" title="Theme: system"><svg class="i-system" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="1.75" y="2.5" width="12.5" height="8.5" rx="1.5"/><path d="M5.5 13.75h5M8 11v2.75"/></svg><svg class="i-light" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="8" r="2.9"/><path d="M8 1.5v1.4M8 13.1v1.4M1.5 8h1.4M13.1 8h1.4M3.4 3.4l1 1M11.6 11.6l1 1M3.4 12.6l1-1M11.6 4.4l1-1"/></svg><svg class="i-dark" viewBox="0 0 16 16" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M13.6 9.9A6 6 0 0 1 6.1 2.4a6 6 0 1 0 7.5 7.5Z"/></svg></button>
   {{agents}}
-  {{stamp}}
-  {{share}}
+  <div class="stamps">{{stamp}}{{share}}</div>
 </header>
 <main class="board">
   <section id="question">

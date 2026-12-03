@@ -626,20 +626,19 @@ fn outcome_html(p: &OnePager, opts: &EmitOpts) -> String {
         format!("<strong>Agreed</strong>, all {n}")
     } else {
         let count = |o: Outcome| p.differing.iter().filter(|d| d.outcome == o).count();
-        let parts: Vec<String> = [
-            (Outcome::Overruled, "overruled"),
-            (Outcome::Partly, "partly adopted"),
-            (Outcome::Open, "left open"),
+        let parts: String = [
+            (Outcome::Overruled, "overruled", "overruled"),
+            (Outcome::Partly, "partly", "partly adopted"),
+            (Outcome::Open, "open", "left open"),
         ]
         .into_iter()
-        .filter(|(o, _)| count(*o) > 0)
-        .map(|(o, l)| format!("{} {l}", count(o)))
+        .filter(|(o, _, _)| count(*o) > 0)
+        .map(|(o, class, l)| format!("<li class=\"{class}\"><b>{}</b> {l}</li>", count(o)))
         .collect();
         let k = p.differing.len();
         format!(
-            "<strong>{k} differing view{}</strong>, {}",
+            "<strong>{k} differing view{}</strong><ul class=\"tally\">{parts}</ul>",
             if k == 1 { "" } else { "s" },
-            parts.join(", ")
         )
     };
     let mut facts = fact("Outcome", outcome);
