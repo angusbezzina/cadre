@@ -30,9 +30,11 @@
 /* Share: copy the Markdown, download a clean copy, save a PDF, or get a link.
    Its classes carry share- or sh- so they never touch a mock's own kit. */
 .share { position: relative; display: inline-flex; }
-/* The header animates in, which makes it a layer of its own: lift that
-   layer so the open menu sits above the page below it. */
-:has(> [data-share]) { position: relative; z-index: 20; }
+/* The header animates in, which makes it a layer of its own that traps any
+   z-index inside it, and the sections below animate into layers of their own
+   that come later in the page. Lift the whole header, not just the menu's
+   parent, so the open menu sits above the answer below it. */
+:has(> [data-share]), header:has([data-share]) { position: relative; z-index: 20; }
 .share-btn {
   display: inline-flex;
   align-items: center;
