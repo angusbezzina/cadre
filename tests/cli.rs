@@ -99,39 +99,56 @@ fn debate_names_the_winner_and_its_model() {
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
     let html = std::fs::read_to_string(report).unwrap();
-    for part in [
-        "<p class=\"asked\">Which store?</p>",
-        "Use <strong>SQLite</strong> until",
-        "<p class=\"detail\">Start with one file",
-        "Counter&shy;arguments",
-        "Still open",
-        "Scores",
-        "--length full",
-    ] {
-        assert!(html.contains(part), "the page report is missing {part}");
-    }
+    assert!(
+        html.len() < 1_000_000,
+        "local HTML exceeded 1 MB: {}",
+        html.len()
+    );
+    assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
+    let bundle = extract_bundle(&html);
+    assert_eq!(bundle["bundleVersion"], 1);
+    assert_eq!(bundle["kind"], "debate");
+    assert_eq!(bundle["debate"]["verdict"]["question"], "Which store?");
+    assert!(bundle["debate"]["verdict"]["decision"]
+        .as_str()
+        .unwrap()
+        .contains("**SQLite**"));
+    assert_eq!(
+        bundle["debate"]["verdict"]["detail"],
+        "Start with one file and move when concurrent writes block."
+    );
+    assert_eq!(bundle["debate"]["verdict"]["length"], "page");
+    assert_eq!(
+        bundle["debate"]["verdict"]["counterarguments"][1]["status"],
+        "open"
+    );
+    assert!(
+        bundle["debate"]["movement"]["participants"]
+            .as_array()
+            .unwrap()
+            .len()
+            == 3
+    );
     assert!(
         !html.contains("{{"),
         "an unfilled slot is left in the report"
     );
-    assert!(
-        !html.contains("id=\"opening\""),
-        "the page report holds the transcript"
-    );
 
     // A long question shows the judge's one-line summary, the question as
-    // asked behind a disclosure, and the summary as the title.
+    // asked in the bundle, and the summary as the title.
     let asked = format!("Which store? {}", long(30));
     let o = env.cadre(&[
         "--json", "debate", &asked, "--agents", "f1,f2,f3", "--judge", "f1",
     ]);
     let v = stdout_json(&o);
     let html = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
-    assert!(html.contains(
-        "<p class=\"asked\">Which store should we use?</p><details class=\"full-question\">"
-    ));
     assert!(html.contains("<title>Debate: Which store should we use?</title>"));
-    assert!(html.contains(&format!("<p class=\"question\">{asked}</p>")));
+    let bundle = extract_bundle(&html);
+    assert_eq!(
+        bundle["debate"]["verdict"]["questionSummary"],
+        "Which store should we use?"
+    );
+    assert_eq!(bundle["debate"]["verdict"]["question"], asked);
 
     let run = v["run"].as_str().unwrap();
     let o = env.cadre(&["--json", "show", run, "--length", "full", "--out", "again"]);
@@ -144,15 +161,23 @@ fn debate_names_the_winner_and_its_model() {
     let shown = stdout_json(&o);
     assert_eq!(shown["length"], "full");
     let full = std::fs::read_to_string(env.dir.join("work/again/debate.html")).unwrap();
-    for part in [
-        "id=\"opening\"",
-        "Rebuttal round 1",
-        "Judging",
-        "Use SQLite",
-        "Conceded",
-    ] {
-        assert!(full.contains(part), "the full report is missing {part}");
-    }
+    let full_bundle = extract_bundle(&full);
+    assert_eq!(full_bundle["debate"]["verdict"]["length"], "full");
+    assert!(full_bundle["debate"]["rounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["id"] == "opening"));
+    assert!(full_bundle["debate"]["rounds"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|r| r["title"] == "Rebuttal round 1"));
+    assert!(!full_bundle["debate"]["ballots"]
+        .as_array()
+        .unwrap()
+        .is_empty());
+    assert!(full.contains("Use SQLite"));
 }
 
 #[test]
@@ -180,8 +205,12 @@ fn length_chooses_what_the_terminal_and_report_show() {
     );
     let short = String::from_utf8_lossy(&o.stdout).to_string();
     assert!(short.starts_with("Decision\n  Use SQLite until"), "{short}");
+    assert!(short.contains("How the panel moved"), "{short}");
+    assert!(short.contains("Why (2)"), "{short}");
+    assert!(short.contains("Counterargument (1 answered)"), "{short}");
     assert!(short.contains("Concurrent writers will block."));
     assert!(short.contains("Answered: Writes are rare here."));
+    assert!(short.contains("Share: cadre share "), "{short}");
     assert!(
         !short.contains("Backups need care."),
         "short shows one counterargument"
@@ -199,6 +228,10 @@ fn length_chooses_what_the_terminal_and_report_show() {
 
     let page = env.cadre(&["show", "last", "--length", "page"]);
     let page = String::from_utf8_lossy(&page.stdout).to_string();
+    assert!(
+        page.contains("Counterarguments (1 answered, 1 open)"),
+        "{page}"
+    );
     assert!(page.contains("Backups need care."));
     assert!(page.contains("Still open: Untested."));
     assert!(page.contains("Scores (out of 40)"));
@@ -704,8 +737,15 @@ fn onepager_renders_markdown_html_and_a_user_template() {
         String::from_utf8_lossy(&o.stderr)
     );
     let html = std::fs::read_to_string(env.dir.join("work/html/onepager.html")).unwrap();
-    assert!(html.contains("<strong>sign-in time falls from 34 s to 6 s</strong>"));
-    assert!(html.contains("<details class=\"perspective\"") && html.contains("agent-icon"));
+    assert!(html.len() < 1_000_000);
+    assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
+    let bundle = extract_bundle(&html);
+    assert_eq!(bundle["kind"], "onepager");
+    assert!(bundle["onepager"]["content"]["answer"]
+        .as_str()
+        .unwrap()
+        .contains("**sign-in time falls from 34 s to 6 s**"));
+    assert!(!bundle["icons"].as_object().unwrap().is_empty());
 
     let t = env.dir.join("t.html");
     std::fs::write(&t, "<html><head><title>{{title}}</title></head><body class=mine>{{answer}}{{section:why}}</body></html>").unwrap();
@@ -774,8 +814,16 @@ fn mock_fails_a_check_then_is_fixed_once() {
         "{v}"
     );
     let html = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
+    assert!(html.len() < 1_000_000);
+    assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
     assert!(!html.contains("cdn.example"));
-    assert!(html.contains("<div class=app>Pro plan</div>") && html.contains("data-shell=\"web\""));
+    let bundle = extract_bundle(&html);
+    assert_eq!(bundle["kind"], "mock");
+    assert_eq!(bundle["mock"]["content"]["shell"], "web");
+    assert!(bundle["mock"]["content"]["screens"][0]["html"]
+        .as_str()
+        .unwrap()
+        .contains("Pro plan"));
 
     let o = env.cadre(&["--json", "templates", "export", "tpl"]);
     assert_eq!(
@@ -1064,6 +1112,17 @@ fn fake_gh(env: &mut Env) -> PathBuf {
     log
 }
 
+/// Extracts the inlined `#cadre-bundle` JSON payload from a rendered HTML page.
+fn extract_bundle(html: &str) -> Value {
+    let marker = "<script type=\"application/json\" id=\"cadre-bundle\">";
+    let start = html.find(marker).expect("missing #cadre-bundle") + marker.len();
+    let end = start
+        + html[start..]
+            .find("</script>")
+            .expect("unclosed #cadre-bundle");
+    serde_json::from_str(&html[start..end]).expect("invalid #cadre-bundle JSON")
+}
+
 /// Every reference in a page that would fetch from the network.
 fn fetches(html: &str) -> Vec<&str> {
     [
@@ -1110,7 +1169,7 @@ fn a_debate_renders_as_markdown_at_every_length() {
     let run = stdout_json(&o)["run"].as_str().unwrap().to_string();
     let html = std::fs::read_to_string(stdout_json(&o)["files"][0].as_str().unwrap()).unwrap();
     assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
-    assert!(html.contains("id=\"share-data\"") && html.contains("cadre-file"));
+    assert!(html.contains("id=\"cadre-bundle\"") && html.contains("cadre-file"));
 
     let md = |length: &str| {
         let o = env.cadre(&[
@@ -1135,6 +1194,7 @@ fn a_debate_renders_as_markdown_at_every_length() {
         "**Decision:** Use **SQLite** until writes outgrow one machine.",
         "\\# Not a heading \\| nor a cell.",
         "*Decided by the judges (1 dropped out). Won by f2 (f2-model).*",
+        "## How the panel moved\n\n| Agent | Score | Stance | Shift |",
         "## Why\n\n1. One file is enough at this size. (f2)\n2. Migration later is cheap. (f2, f3)\n",
         "## Counterargument\n\n- Concurrent writers will block. (f1)\n  *Answered:* Writes are rare here.\n",
         "bad (bad-model) dropped out: NotSignedIn: please log in",
@@ -1240,13 +1300,20 @@ fn share_shows_asks_uploads_links_and_removes() {
         files[0].ends_with("/share/debate-which-store-should-we-use.md"),
         "{files:?}"
     );
-    assert!(files[1].ends_with("/share/debate-which-store-should-we-use.page.html"));
-    let page = std::fs::read_to_string(&files[1]).unwrap();
-    assert!(
-        !page.contains(" data-local") && !page.contains("id=\"rerun\""),
-        "the shared page keeps local-only parts"
+    assert!(files[1].ends_with("/share/cadre.json"), "{files:?}");
+    assert_eq!(
+        files.len(),
+        2,
+        "default gist upload sends only md + cadre.json"
     );
-    assert!(page.contains("id=\"share-data\"") && fetches(&page).is_empty());
+    let bundle_text = std::fs::read_to_string(&files[1]).unwrap();
+    let shared_bundle: Value = serde_json::from_str(&bundle_text).unwrap();
+    assert_eq!(shared_bundle["bundleVersion"], 1);
+    assert_eq!(shared_bundle["kind"], "debate");
+    assert!(
+        !bundle_text.contains(env.dir.to_str().unwrap()),
+        "shared cadre.json leaked local path"
+    );
     assert!(!log.exists(), "a dry run called gh");
 
     // Without --yes, a script is refused rather than asked.
@@ -1262,21 +1329,38 @@ fn share_shows_asks_uploads_links_and_removes() {
         String::from_utf8_lossy(&o.stderr)
     );
     let v = stdout_json(&o);
-    assert_eq!(v["url"], "https://gist.github.com/someone/abc123def");
+    let expected_viewer = "https://angusbezzina.github.io/cadre/view/#g=someone/abc123def";
+    assert_eq!(v["url"], expected_viewer);
+    assert_eq!(v["gist_url"], "https://gist.github.com/someone/abc123def");
     let called = std::fs::read_to_string(&log).unwrap();
     assert!(
         called.starts_with("gist create --desc Debate: Which store should we use? (cadre run "),
         "{called}"
     );
-    assert!(called.find(".md").unwrap() < called.find(".page.html").unwrap());
+    assert!(called.find(".md").unwrap() < called.find("cadre.json").unwrap());
+    assert!(!called.contains(".page.html"));
     let shares: Value =
         serde_json::from_str(&std::fs::read_to_string(run_dir.join("shares.json")).unwrap())
             .unwrap();
     assert_eq!(shares[0]["id"], "abc123def");
-    // The page now copies its link, and its Markdown ends with it.
+    assert_eq!(shares[0]["owner"], "someone");
+    assert_eq!(shares[0]["url"], expected_viewer);
+    assert_eq!(
+        shares[0]["gist_url"],
+        "https://gist.github.com/someone/abc123def"
+    );
+    // The page now copies its live viewer link, and its Markdown ends with it.
     let html = std::fs::read_to_string(&report).unwrap();
-    assert!(html.contains("\"link\":\"https://gist.github.com/someone/abc123def\""));
-    assert!(html.contains("· https://gist.github.com/someone/abc123def\\n"));
+    let local_bundle = extract_bundle(&html);
+    assert_eq!(local_bundle["shareUrl"], expected_viewer);
+    assert_eq!(
+        local_bundle["gistUrl"],
+        "https://gist.github.com/someone/abc123def"
+    );
+    assert!(local_bundle["markdown"]
+        .as_str()
+        .unwrap()
+        .contains(&format!("· {expected_viewer}\n")));
 
     let o = env.cadre(&["--json", "share", "last", "--remove"]);
     assert_eq!(
@@ -1289,9 +1373,8 @@ fn share_shows_asks_uploads_links_and_removes() {
         .unwrap()
         .contains("gist delete abc123def --yes"));
     assert!(!run_dir.join("shares.json").exists());
-    assert!(std::fs::read_to_string(&report)
-        .unwrap()
-        .contains("\"link\":null"));
+    let after_remove = extract_bundle(&std::fs::read_to_string(&report).unwrap());
+    assert!(after_remove.get("shareUrl").is_none() || after_remove["shareUrl"].is_null());
     let o = env.cadre(&["--json", "share", "last", "--remove"]);
     assert_eq!(o.status.code(), Some(2));
 }
@@ -1301,9 +1384,13 @@ fn share_can_upload_with_your_own_command() {
     let env = Env::new("share-cmd");
     let mut cfg = collab_config(&env, onepager(), None);
     let sent = env.dir.join("sent");
+    let sent_json = env.dir.join("sent.json");
+    let sent_html = env.dir.join("sent.html");
     cfg = format!(
-        "[share]\ncommand = \"cp {{md}} {sent} && echo uploaded: https://pages.example/{{run}}\"\nremove_command = \"echo gone {{url}} > {sent}.gone\"\n\n{cfg}",
-        sent = sent.display()
+        "[share]\ncommand = \"cp {{md}} {sent} && cp {{json}} {sent_json} && cp {{html}} {sent_html} && echo uploaded: https://pages.example/{{run}}\"\nremove_command = \"echo gone {{url}} > {sent}.gone\"\n\n{cfg}",
+        sent = sent.display(),
+        sent_json = sent_json.display(),
+        sent_html = sent_html.display(),
     );
     env.config(&cfg);
     let o = env.cadre(&[
@@ -1340,6 +1427,10 @@ fn share_can_upload_with_your_own_command() {
     assert_eq!(v["target"], "command");
     let md = std::fs::read_to_string(&sent).unwrap();
     assert!(md.starts_with("# Passkeys For Sign-in"));
+    let j: Value = serde_json::from_str(&std::fs::read_to_string(&sent_json).unwrap()).unwrap();
+    assert_eq!(j["kind"], "onepager");
+    let h = std::fs::read_to_string(&sent_html).unwrap();
+    assert!(!h.contains(" data-local") && h.contains("id=\"cadre-bundle\""));
     assert!(v["pages"][0].as_str().unwrap().ends_with("onepager.html"));
 
     // The mock and one-pager kinds re-render as Markdown too.
@@ -1367,4 +1458,69 @@ fn share_can_upload_with_your_own_command() {
     assert!(std::fs::read_to_string(format!("{}.gone", sent.display()))
         .unwrap()
         .contains(&format!("gone https://pages.example/{run}")));
+}
+
+#[test]
+fn share_viewer_url_config_and_bundle_schema() {
+    let mut env = Env::new("share-viewer-url");
+    let _log = fake_gh(&mut env);
+    let fakes = three_fakes(
+        &env,
+        judgement("winner", "B", &[("A", 6.0), ("B", 9.0), ("C", 5.0)]),
+    );
+
+    // Custom viewer_url wraps gist links with the configured viewer base.
+    env.config(&format!(
+        "{fakes}\n[share]\nviewer_url = \"https://viewer.internal/cadre\"\n"
+    ));
+    let o = env.cadre(&[
+        "--json",
+        "debate",
+        "Which store?",
+        "--agents",
+        "f1,f2,f3",
+        "--judge",
+        "f1",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let o = env.cadre(&["--json", "share", "last", "--yes"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(
+        v["url"],
+        "https://viewer.internal/cadre/#g=someone/abc123def"
+    );
+    assert_eq!(v["gist_url"], "https://gist.github.com/someone/abc123def");
+
+    // Showing the shared debate in terminal prints Link: <viewer_url>.
+    let shown = env.cadre(&["show", "last"]);
+    let text = String::from_utf8_lossy(&shown.stdout).to_string();
+    assert!(
+        text.contains("Link: https://viewer.internal/cadre/#g=someone/abc123def"),
+        "{text}"
+    );
+
+    // Empty viewer_url disables wrapping and returns the raw gist URL.
+    env.config(&format!("{fakes}\n[share]\nviewer_url = \"\"\n"));
+    let o = env.cadre(&["--json", "share", "last", "--yes"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = stdout_json(&o);
+    assert_eq!(v["url"], "https://gist.github.com/someone/abc123def");
+
+    // `cadre schema bundle` returns a valid JSON Schema for cadre.json.
+    let o = env.cadre(&["schema", "bundle"]);
+    assert_eq!(o.status.code(), Some(0));
+    let schema: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(schema["properties"]["bundleVersion"]["const"], 1);
+    assert!(schema["properties"]["debate"]["properties"]["movement"].is_object());
 }

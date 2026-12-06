@@ -298,3 +298,16 @@ A small, contracted vocabulary that agents write screens with. Class names are a
 - **Don't** draw notes by hand or use handwriting faces; notes are typeset.
 - **Don't** lift anything off the wall but the sheet and the notes.
 - **Don't** fetch anything: fonts are inlined, icons are inline SVG, and the file opens offline.
+
+## Unified Interactive Viewer (One Viewer, Two Shells)
+
+All default HTML outputs (`debate.html`, `onepager.html`, `mock.html`) and the hosted static viewer at `https://angusbezzina.github.io/cadre/view/` share a single zero-dependency viewer (`viewer/index.html`) driven by a versioned `cadre.json` bundle:
+
+- **Offline local shell:** Local HTML files inline `<script type="application/json" id="cadre-bundle">` (and local-only rerun metadata marked `data-local`), staying self-contained under 1 MB with zero external network requests. Custom `--template FILE` / `templates_dir` slot templates remain supported for team rebranding of `onepager` and `mock`.
+- **Hosted Gist shell:** `cadre share` uploads `<slug>.md` + `cadre.json` to a secret GitHub Gist and links to `/cadre/view/#g=<owner>/<id>`, fetching raw `cadre.json` from `gist.githubusercontent.com` with zero API rate-limit issues.
+- **Interactive Debate Views:**
+  - **Stance-Shift Strip:** Directly below the Decision, one row per participant showing agent icon, letter badge, score, and explicit text stance arc (`Held`, `Revised ← B`, `Conceded ← B, C`, `Opened`, `Dropped`) so panel movement is visible at a glance without relying on colour alone.
+  - **Verdict / Compare Agents switcher (`#view=verdict|compare`):** Toggles between the brief-first Verdict view (with on-demand Transcript & Judge Ballots) and side-by-side responsive agent columns per round (collapsing cleanly at 375 px).
+  - **Agent Spotlight (`#agent=<label>`):** Clicking any agent chip, stance row, or score row spotlights that participant's arguments, counterarguments, perspectives, and turns across the page while dimming others; `Escape` or clicking again clears it.
+- **Sandboxed Mock Viewports:** Mock screen fragments render inside `<iframe sandbox="" srcdoc="...">` containing only the `app-*` CSS kit, keeping the outer shell, tabs, and viewer origin completely isolated from untrusted markup.
+- **Scoped PDF Print:** `Save as PDF (Summary)` prints light paper colours respecting open/closed disclosures, while `Save as PDF (Full)` temporarily expands all turns and claims for archival export and restores UI state on `afterprint`.

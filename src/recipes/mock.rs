@@ -220,22 +220,19 @@ impl Recipe for MockRecipe {
     }
     fn html(&self, v: &Value, opts: &EmitOpts) -> Result<Option<String>> {
         let m: Mock = serde_json::from_value(v.clone())?;
-        let template = match &opts.template {
-            Some(t) => std::fs::read_to_string(t)
-                .with_context(|| format!("reading template {}", t.display()))?,
-            None => TEMPLATE.to_string(),
-        };
-        Ok(Some(render(&template, &m, opts)))
+        if let Some(t) = &opts.template {
+            let template = std::fs::read_to_string(t)
+                .with_context(|| format!("reading template {}", t.display()))?;
+            return Ok(Some(render(&template, &m, opts)));
+        }
+        let bundle = crate::bundle::Bundle::from_mock(&m, opts, false);
+        let local = crate::bundle::local_data_for_collab(opts);
+        Ok(Some(crate::bundle::render_viewer(&bundle, local.as_ref())))
     }
     fn emit(&self, v: &Value, dir: &Path, opts: &EmitOpts) -> Result<Vec<PathBuf>> {
-        let m: Mock = serde_json::from_value(v.clone())?;
-        let template = match &opts.template {
-            Some(t) => std::fs::read_to_string(t)
-                .with_context(|| format!("reading template {}", t.display()))?,
-            None => TEMPLATE.to_string(),
-        };
+        let html = self.html(v, opts)?.expect("mock has HTML");
         let path = dir.join("mock.html");
-        std::fs::write(&path, render(&template, &m, opts))?;
+        std::fs::write(&path, html)?;
         Ok(vec![path])
     }
 }

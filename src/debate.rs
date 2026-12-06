@@ -257,6 +257,9 @@ pub struct Verdict {
     /// The HTML report (debate.html), in the run's out/ or the --out folder.
     #[serde(default)]
     pub files: Vec<String>,
+    /// Derived opening-to-final panel movement summary (populated when turns are available).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub movement: Option<crate::bundle::PanelMovement>,
     pub run_dir: String,
 }
 
@@ -1005,6 +1008,7 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         length: inp.length,
         limits: inp.limits.clone(),
         files: vec![],
+        movement: None,
         run_dir: store.dir.display().to_string(),
     };
     store.emit(
@@ -1160,6 +1164,12 @@ fn wrap(s: &str, indent: &str, width: usize) -> String {
 /// The result as the terminal shows it at `length`.
 pub fn human_text(v: &Verdict, length: Length) -> String {
     const W: usize = 78;
+    let run_dir = Some(std::path::Path::new(&v.run_dir)).filter(|p| p.is_dir());
+    let movement = v
+        .movement
+        .clone()
+        .unwrap_or_else(|| crate::bundle::derive_movement(run_dir, v));
+
     let mut s = String::from("Decision\n");
     s.push_str(&wrap(&plain(&v.decision), "  ", W));
     if !v.detail.trim().is_empty() {
@@ -1167,9 +1177,54 @@ pub fn human_text(v: &Verdict, length: Length) -> String {
         s.push_str(&wrap(&plain(&v.detail), "  ", W));
     }
     s.push_str(&format!("\n  {}\n", outcome_line(v)));
+
+    let show_movement = !movement.participants.is_empty()
+        && (v.rounds_run > 0
+            || movement
+                .participants
+                .iter()
+                .any(|p| p.failed.is_some() || !p.steps.is_empty()));
+    if show_movement {
+        s.push_str("\nHow the panel moved\n");
+        let name_w = movement
+            .participants
+            .iter()
+            .map(|p| p.display_name.chars().count())
+            .max()
+            .unwrap_or(6)
+            .clamp(4, 16);
+        for p in &movement.participants {
+            let score = match p.total_score {
+                Some(sc) => format!("{sc:>5.1}"),
+                None => "    —".to_string(),
+            };
+            let stance = match p.final_stance.as_str() {
+                "hold" => "held",
+                "revise" => "revised",
+                "concede" => "conceded",
+                "opened" => "opened",
+                "dropped" => "dropped",
+                other => other,
+            };
+            let name = truncate(&p.display_name, name_w);
+            let note = truncate(&p.summary_note, 42);
+            if note.is_empty() {
+                s.push_str(&format!(
+                    "  {name:<name_w$} [{}]  {score}  {stance}\n",
+                    p.label
+                ));
+            } else {
+                s.push_str(&format!(
+                    "  {name:<name_w$} [{}]  {score}  {stance:<8}  — {note}\n",
+                    p.label
+                ));
+            }
+        }
+    }
+
     let (args, counters) = shown(v, length);
     if !args.is_empty() {
-        s.push_str("\nWhy\n");
+        s.push_str(&format!("\nWhy ({})\n", args.len()));
         for (i, a) in args.iter().enumerate() {
             let by = names(&a.by);
             let by = if by.is_empty() {
@@ -1182,11 +1237,24 @@ pub fn human_text(v: &Verdict, length: Length) -> String {
         }
     }
     if !counters.is_empty() {
-        s.push_str(if counters.len() == 1 {
-            "\nCounterargument\n"
+        let answered = counters
+            .iter()
+            .filter(|c| c.status == Status::Answered)
+            .count();
+        let open = counters.len() - answered;
+        let mut counts = Vec::new();
+        if answered > 0 {
+            counts.push(format!("{answered} answered"));
+        }
+        if open > 0 {
+            counts.push(format!("{open} open"));
+        }
+        let heading = if counters.len() == 1 {
+            "Counterargument"
         } else {
-            "\nCounterarguments\n"
-        });
+            "Counterarguments"
+        };
+        s.push_str(&format!("\n{heading} ({})\n", counts.join(", ")));
         for c in counters {
             let by = names(&c.by);
             let by = if by.is_empty() {
@@ -1280,6 +1348,11 @@ pub fn human_text(v: &Verdict, length: Length) -> String {
     }
     for f in &v.files {
         s.push_str(&format!("Report: {f}\n"));
+    }
+    if let Some(link) = crate::share::link(run_dir) {
+        s.push_str(&format!("Link: {link}\n"));
+    } else if !v.run.is_empty() {
+        s.push_str(&format!("Share: cadre share {}\n", v.run));
     }
     if length != Length::Full {
         s.push_str(&format!(

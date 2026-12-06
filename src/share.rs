@@ -226,6 +226,12 @@ fn snippet(s: &str, at: usize) -> String {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Share {
     pub url: String,
+    /// The raw GitHub gist URL when shared via `gist` (distinct from `url` when wrapped in the viewer).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub gist_url: Option<String>,
+    /// The GitHub gist owner, when parsed from `gh gist create`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub owner: Option<String>,
     /// `gist`, or `command` for the one in `[share]`.
     pub target: String,
     /// The gist's id, for taking it down.
@@ -257,12 +263,26 @@ pub fn link(run_dir: Option<&Path>) -> Option<String> {
     load(run_dir?).last().map(|s| s.url.clone())
 }
 
-/// A run's page, rendered again from what the run kept.
+/// The run's newest raw gist URL, if it was shared via gist.
+pub fn gist_link(run_dir: Option<&Path>) -> Option<String> {
+    let s = load(run_dir?).pop()?;
+    if let Some(g) = s.gist_url {
+        return Some(g);
+    }
+    if s.target == "gist" && s.url.contains("gist.github.com/") {
+        return Some(s.url);
+    }
+    None
+}
+
+/// A run's shareable artifacts, rendered from what the run kept.
 pub struct Rendered {
     pub title: String,
     pub md: String,
-    /// The page as a reader elsewhere gets it: no local-only controls.
-    pub html: String,
+    /// Versioned `cadre.json` bundle stripped of local-only paths and rerun data.
+    pub json: String,
+    /// Clean offline HTML (written only when a custom `[share] command` uses `{html}`).
+    pub html: Option<String>,
     /// Agent text the page is made from, for the check for secrets.
     pub source: String,
 }
@@ -272,7 +292,7 @@ fn read_json(p: &Path) -> Result<Value> {
     Ok(serde_json::from_str(&t)?)
 }
 
-pub fn render_run(dir: &Path) -> Result<Rendered> {
+pub fn render_run(dir: &Path, need_html: bool) -> Result<Rendered> {
     let result = read_json(&dir.join("result.json")).map_err(|_| {
         exit(
             USAGE,
@@ -282,6 +302,8 @@ pub fn render_run(dir: &Path) -> Result<Rendered> {
             ),
         )
     })?;
+    let bundle = crate::bundle::Bundle::for_share(dir)?;
+    let bundle_json = serde_json::to_string_pretty(&bundle)?;
     if result["kind"] == "debate" {
         let v: Verdict = serde_json::from_value(result.clone()).map_err(|e| {
             exit(
@@ -289,10 +311,16 @@ pub fn render_run(dir: &Path) -> Result<Rendered> {
                 format!("run {} was made by an older cadre: {e}", dir.display()),
             )
         })?;
+        let html = if need_html {
+            Some(strip_local(&crate::bundle::render_viewer(&bundle, None)))
+        } else {
+            None
+        };
         return Ok(Rendered {
             title: crate::report::title(&v),
             md: crate::report::markdown(Some(dir), &v),
-            html: strip_local(&crate::report::render(dir, &v, None)),
+            json: bundle_json,
+            html,
             source: result.to_string(),
         });
     }
@@ -301,19 +329,22 @@ pub fn render_run(dir: &Path) -> Result<Rendered> {
         .ok_or_else(|| exit(USAGE, format!("run {} has no page", dir.display())))?;
     let content = read_json(&dir.join("out").join("content.json"))?;
     let opts = EmitOpts::for_run(dir, &result, Format::Html, None);
-    let (Some(md), Some(html)) = (
-        recipe.markdown(&content, &opts),
-        recipe.html(&content, &opts)?,
-    ) else {
+    let Some(md) = recipe.markdown(&content, &opts) else {
         return Err(exit(
             USAGE,
             format!("{name} runs have no page to share; `cadre apply` files an epic"),
         ));
     };
+    let html = if need_html {
+        Some(strip_local(&crate::bundle::render_viewer(&bundle, None)))
+    } else {
+        None
+    };
     Ok(Rendered {
         title: recipe.title(&content),
         md,
-        html: strip_local(&html),
+        json: bundle_json,
+        html,
         source: content.to_string(),
     })
 }
@@ -499,6 +530,44 @@ fn url_in(out: &str) -> Option<String> {
         .map(|w| w.trim_end_matches(['.', ',', ')', '"', '\'']).to_string())
 }
 
+/// Parses `(owner, id)` from a GitHub gist URL such as
+/// `https://gist.github.com/<owner>/<id>` or `https://gist.github.com/<id>`.
+pub fn parse_gist_url(url: &str) -> (Option<String>, Option<String>) {
+    let trimmed = url.trim().trim_end_matches('/');
+    let after_host = trimmed
+        .split_once("gist.github.com/")
+        .map(|(_, rest)| rest)
+        .unwrap_or(trimmed);
+    let parts: Vec<&str> = after_host.split('/').filter(|p| !p.is_empty()).collect();
+    match parts.as_slice() {
+        [owner, id, ..] => (Some((*owner).to_string()), Some((*id).to_string())),
+        [id] => (None, Some((*id).to_string())),
+        _ => (None, None),
+    }
+}
+
+/// Builds the live interactive viewer URL for a GitHub gist, or falls back to
+/// the raw gist URL when `viewer_url` is disabled (`None`) or no gist id exists.
+pub fn viewer_link(
+    viewer_url: Option<&str>,
+    gist_url: &str,
+    owner: Option<&str>,
+    id: Option<&str>,
+) -> String {
+    let (Some(base), Some(id)) = (viewer_url.map(str::trim).filter(|s| !s.is_empty()), id) else {
+        return gist_url.to_string();
+    };
+    let normalized = if base.ends_with('/') || base.ends_with(".html") || base.contains('#') {
+        base.to_string()
+    } else {
+        format!("{base}/")
+    };
+    match owner {
+        Some(o) if !o.is_empty() => format!("{normalized}#g={o}/{id}"),
+        _ => format!("{normalized}#g={id}"),
+    }
+}
+
 fn gh() -> Result<PathBuf> {
     crate::util::which("gh").ok_or_else(|| {
         exit(
@@ -517,15 +586,25 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
     if a.remove {
         return remove(&dir, &run_id, cfg, a.json);
     }
-    let page = render_run(&dir)?;
+    let need_html = cfg
+        .share_command
+        .as_deref()
+        .is_some_and(|c| c.contains("{html}"));
+    let page = render_run(&dir, need_html)?;
     let slug = slug(&page.title, &run_id);
     let out = dir.join("share");
     std::fs::create_dir_all(&out)?;
     // The Markdown first: a gist lists its files by name, and opens on the first.
-    let files = [
-        (out.join(format!("{slug}.md")), page.md.clone()),
-        (out.join(format!("{slug}.page.html")), page.html.clone()),
+    let md_path = out.join(format!("{slug}.md"));
+    let json_path = out.join("cadre.json");
+    let html_path = out.join(format!("{slug}.page.html"));
+    let mut files: Vec<(PathBuf, String)> = vec![
+        (md_path.clone(), page.md.clone()),
+        (json_path.clone(), page.json.clone()),
     ];
+    if let Some(html) = &page.html {
+        files.push((html_path.clone(), html.clone()));
+    }
     for (p, body) in &files {
         std::fs::write(p, body)?;
     }
@@ -561,7 +640,7 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
             names.join(", ")
         ));
     }
-    for s in secrets(&format!("{}\n{}", page.md, page.source)) {
+    for s in secrets(&format!("{}\n{}\n{}", page.md, page.json, page.source)) {
         warnings.push(format!(
             "the page contains what looks like {s}; check it before you share"
         ));
@@ -572,7 +651,7 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
         let v = json!({
             "schemaVersion": SCHEMA_VERSION, "run": run_id, "dry_run": true,
             "target": if cfg.share_command.is_some() { "command" } else { "gist" },
-            "files": names, "warnings": warnings, "url": null,
+            "files": names, "warnings": warnings, "url": null, "gist_url": null,
         });
         if a.json {
             println!("{}", serde_json::to_string_pretty(&v)?);
@@ -615,13 +694,13 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
         }
     }
 
-    let (md_path, html_path) = (&files[0].0, &files[1].0);
-    let (url, id, target_name) = match &cfg.share_command {
+    let (url, gist_url, owner, id, target_name) = match &cfg.share_command {
         Some(c) => {
             let line = crate::util::subst(
                 c,
                 &[
                     ("md", &shell_quote(&md_path.display().to_string())),
+                    ("json", &shell_quote(&json_path.display().to_string())),
                     ("html", &shell_quote(&html_path.display().to_string())),
                     ("title", &shell_quote(&page.title)),
                     ("run", &shell_quote(&run_id)),
@@ -637,7 +716,7 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
                     "the [share] command printed no link; it should print the page's URL",
                 )
             })?;
-            (url, None, "command")
+            (url, None, None, None, "command")
         }
         None => {
             let gh = gh()?;
@@ -645,22 +724,27 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
             let out = run(
                 Command::new(gh)
                     .args(["gist", "create", "--desc", &desc])
-                    .arg(md_path)
-                    .arg(html_path),
+                    .arg(&md_path)
+                    .arg(&json_path),
                 "gh gist create",
             )?;
-            let url = url_in(&out).ok_or_else(|| exit(FAILED, "gh gist create printed no link"))?;
-            let id = url
-                .trim_end_matches('/')
-                .rsplit('/')
-                .next()
-                .map(String::from);
-            (url, id, "gist")
+            let gist_url =
+                url_in(&out).ok_or_else(|| exit(FAILED, "gh gist create printed no link"))?;
+            let (owner, id) = parse_gist_url(&gist_url);
+            let url = viewer_link(
+                cfg.share_viewer_url.as_deref(),
+                &gist_url,
+                owner.as_deref(),
+                id.as_deref(),
+            );
+            (url, Some(gist_url), owner, id, "gist")
         }
     };
     let mut shares = load(&dir);
     shares.push(Share {
         url: url.clone(),
+        gist_url: gist_url.clone(),
+        owner,
         target: target_name.into(),
         id,
         files: files
@@ -673,6 +757,7 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
     let pages = rerender(&dir)?;
     let v = json!({
         "schemaVersion": SCHEMA_VERSION, "run": run_id, "url": url,
+        "gist_url": gist_url,
         "target": target_name, "files": names, "warnings": warnings,
         "pages": pages,
     });
@@ -680,6 +765,11 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
         println!("{}", serde_json::to_string_pretty(&v)?);
     } else {
         println!("{url}");
+        if let Some(g) = &gist_url {
+            if g != &url {
+                println!("Gist: {g}");
+            }
+        }
         if target_name == "gist" {
             println!("A secret gist: anyone with the link can read it.");
         }
@@ -795,6 +885,45 @@ mod tests {
             "<a href=\"https://example.com\">ok</a><img src=\"data:image/png;base64,AA\">"
         )
         .is_empty());
+    }
+
+    #[test]
+    fn parses_gist_urls_and_builds_viewer_links() {
+        assert_eq!(
+            parse_gist_url("https://gist.github.com/angusbezzina/abc123def/"),
+            (Some("angusbezzina".into()), Some("abc123def".into()))
+        );
+        assert_eq!(
+            parse_gist_url("https://gist.github.com/abc123def"),
+            (None, Some("abc123def".into()))
+        );
+        assert_eq!(
+            viewer_link(
+                Some("https://angusbezzina.github.io/cadre/view"),
+                "https://gist.github.com/angusbezzina/abc123def",
+                Some("angusbezzina"),
+                Some("abc123def")
+            ),
+            "https://angusbezzina.github.io/cadre/view/#g=angusbezzina/abc123def"
+        );
+        assert_eq!(
+            viewer_link(
+                Some("https://angusbezzina.github.io/cadre/view/"),
+                "https://gist.github.com/abc123def",
+                None,
+                Some("abc123def")
+            ),
+            "https://angusbezzina.github.io/cadre/view/#g=abc123def"
+        );
+        assert_eq!(
+            viewer_link(
+                None,
+                "https://gist.github.com/angusbezzina/abc123def",
+                Some("angusbezzina"),
+                Some("abc123def")
+            ),
+            "https://gist.github.com/angusbezzina/abc123def"
+        );
     }
 
     #[test]

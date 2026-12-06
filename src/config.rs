@@ -9,6 +9,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 const PRESETS: &str = include_str!("presets.toml");
+pub const DEFAULT_VIEWER_URL: &str = "https://angusbezzina.github.io/cadre/view/";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
@@ -37,12 +38,14 @@ struct FileConfig {
     share: Option<ShareConfig>,
 }
 
-/// `[share]`: where `cadre share` uploads instead of a secret GitHub gist.
+/// `[share]`: where `cadre share` uploads instead of a secret GitHub gist,
+/// and the hosted viewer base URL for gist links.
 #[derive(Deserialize, Default)]
 #[serde(deny_unknown_fields)]
 struct ShareConfig {
     command: Option<String>,
     remove_command: Option<String>,
+    viewer_url: Option<String>,
 }
 
 pub struct Config {
@@ -63,10 +66,13 @@ pub struct Config {
     /// Agents defined or changed in a config file rather than only built in.
     pub user_defined: BTreeSet<String>,
     pub user_path: PathBuf,
-    /// `[share] command`: uploads `{md}` and `{html}` and prints the link.
+    /// `[share] command`: uploads `{md}`, `{json}`, `{html}` and prints the link.
     pub share_command: Option<String>,
     /// `[share] remove_command`: takes `{url}` down again.
     pub share_remove_command: Option<String>,
+    /// `[share] viewer_url`: base URL of the interactive viewer wrapping gist links
+    /// (empty string disables wrapping and returns the raw gist URL).
+    pub share_viewer_url: Option<String>,
 }
 
 pub fn user_config_path() -> PathBuf {
@@ -116,6 +122,7 @@ impl Config {
             user_path,
             share_command: None,
             share_remove_command: None,
+            share_viewer_url: Some(DEFAULT_VIEWER_URL.into()),
         };
         for (path, l) in layers {
             if l.roster.is_some() {
@@ -151,6 +158,14 @@ impl Config {
                 }
                 if sh.remove_command.is_some() {
                     cfg.share_remove_command = sh.remove_command;
+                }
+                if let Some(vu) = sh.viewer_url {
+                    let trimmed = vu.trim();
+                    cfg.share_viewer_url = if trimmed.is_empty() {
+                        None
+                    } else {
+                        Some(trimmed.to_string())
+                    };
                 }
             }
             for (k, n) in l.limits {

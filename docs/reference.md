@@ -54,17 +54,26 @@ The debate report (`debate.html`) is built in and not templated. A template with
 
 ## Sharing
 
-Every page (`debate.html`, `onepager.html`, `mock.html`) has a Share menu beside its run badge. Everything in it works from the saved file, offline:
+Every default local page (`debate.html`, `onepager.html`, `mock.html`) embeds Cadre's unified zero-dependency JSON viewer (`viewer/index.html`) with the run's `cadre.json` bundle inlined, and carries a Share menu beside its run badge. Everything in the menu works from the saved file, offline:
 
-- **Copy as Markdown**: the page as Markdown, for a doc, an issue or a chat. It is the same text `cadre show <run> --format md` writes (`debate.md`, `onepager.md` or `mock.md`), and it ends with the run, its date and its agents.
-- **Download page**: one clean HTML file without what only works on your machine (the re-run button, "Get a link").
-- **Save as PDF**: the print dialog. Printed, a page is light whatever the theme, opens every disclosure, puts the run and page number in the footer, and takes its title as the PDF's name. A mock prints each screen on a sheet of its own.
-- **Share…**: the Markdown, through the system share sheet, where the browser has one.
+- **Copy as Markdown**: the page as Markdown, for a doc, an issue or a chat. It is the same text `cadre show <run> --format md` writes (`debate.md`, `onepager.md` or `mock.md`), including the panel-movement table for debates and ending with the run, its date, its agents and its link once shared.
+- **Download page**: one clean offline HTML file with the bundle inlined and everything local-only stripped (the re-run button/dialog, "Get a link").
+- **Save as PDF (Summary)** / **Save as PDF (Full)**: scoped print/PDF export. Summary prints light paper colours respecting currently open or closed disclosures; Full temporarily expands every turn and claim for archival export and restores your UI state afterwards. A mock prints each screen on its own page.
+- **Share…**: sends the link (when shared) or Markdown through the system share sheet, where the browser has one.
 - **Get a link…**: shows the `cadre share` command, since a saved page can't upload itself.
 
-`cadre share <run>` uploads the page and prints a link. By default it makes a secret GitHub gist with the `gh` CLI: the Markdown (the gist opens on it) and the HTML as a file to download, since GitHub does not render HTML. Anyone with the link can read a secret gist, and it is not listed or searchable. Before it uploads, it lists the files and their sizes, warns when the run could read your files (`--grounded`, `--context`) or the page holds something that looks like a key or token, and asks. `--dry-run` writes the files to the run's `share/` folder and uploads nothing; `--yes` uploads without asking (needed with `--json`). The link is recorded in the run's `shares.json`, and the run's pages are written again so their Share menu copies it and their Markdown ends with it. `cadre share <run> --remove` takes the newest link down.
+`cadre share <run>` uploads the run and prints a live interactive viewer URL. By default it creates a secret GitHub gist with the `gh` CLI containing two files: `<slug>.md` (the gist opens on the Markdown summary) and `cadre.json` (the versioned bundle, stripped of local paths and rerun settings). It returns `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, which loads `cadre.json` directly from `gist.githubusercontent.com` without hitting GitHub's REST API rate limit. Anyone with the link can read a secret gist, and it is not listed or searchable.
 
-To upload somewhere else, set a command in the config. It is run with `sh -c`, `{md}`, `{html}`, `{title}` and `{run}` are replaced (quoted), and the last URL it prints is the link:
+Before uploading, `cadre share` lists the files and their sizes, warns when the run could read your files (`--grounded`, `--context`) or the Markdown/`cadre.json` holds something that looks like a key or token, and asks. `--dry-run` writes the files to the run's `share/` folder and uploads nothing; `--yes` uploads without asking (needed with `--json`). The viewer URL and raw `gist_url` are recorded in the run's `shares.json`, and the run's local pages are written again so their Share menu copies the live link and their Markdown ends with it. `cadre share <run> --remove` deletes the gist and removes the link from local pages.
+
+To point gist links at your own hosted viewer (or set `""` to return the raw GitHub gist URL directly), configure `[share] viewer_url`:
+
+```toml
+[share]
+viewer_url = "https://viewer.example/cadre/"
+```
+
+To upload somewhere else instead of GitHub Gist, set `[share] command` in the config. It is run with `sh -c`, `{md}`, `{json}` (`cadre.json`), `{html}` (clean offline HTML, written when referenced), `{title}` and `{run}` are replaced (quoted), and the last URL it prints is the link:
 
 ```toml
 [share]
@@ -76,9 +85,9 @@ remove_command = "ssh me@host rm /srv/www/{run}.html"   # {url} and {run}
 
 With `--json`:
 
-- stdout is one JSON object. `cadre schema verdict|collab|event|share` prints its JSON Schema. stderr carries NDJSON progress events.
+- stdout is one JSON object. `cadre schema verdict|collab|event|share|bundle` prints its JSON Schema. stderr carries NDJSON progress events.
 - Exit codes: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 130 cancelled.
-- Each run lives in `~/.local/state/cadre/runs/<id>/` (or under `CADRE_HOME`): `run.json`, `events.ndjson`, `turns/`, `result.json` and `out/`; once shared, `share/` (the uploaded files) and `shares.json` (each link: `url`, `target`, `id`, `files`, `created`).
+- Each run lives in `~/.local/state/cadre/runs/<id>/` (or under `CADRE_HOME`): `run.json`, `events.ndjson`, `turns/`, `result.json` and `out/`; once shared, `share/` (`<slug>.md` and `cadre.json`) and `shares.json` (each link: `url`, `gist_url`, `owner`, `target`, `id`, `files`, `created`).
 - `cadre show <id> --format md|html` writes a run's page again, for a debate, one-pager or mock; `--length` sets a debate's length.
 - `cadre resume <id>` finishes an interrupted run without repeating finished turns.
 - `cadre rerun <id>` runs a debate or collab again with its question or brief, context, folder and settings. Change a debate with `--agents`, `--rounds`, `--judge`, `--length`, `--limit`, `--grounded`/`--ungrounded` or `--timeout`, and a collab with `--agents`, `--lead`, `--grounded`/`--ungrounded` or `--timeout`. Each page's run badge has a button that builds this command.

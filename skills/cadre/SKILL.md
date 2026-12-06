@@ -36,7 +36,11 @@ Use this shape at every length; a shorter length only means fewer items:
 **Decision:** <decision, word for word>
 <detail, word for word>
 
-**Why:**
+**How the panel moved:** (include when rounds_run > 0, from `movement.participants`)
+- <displayName> [<label>] (<totalScore>): <held|revised|conceded|dropped> — <summaryNote>
+- ...
+
+**Why (<N>):**
 - <arguments[0].point> (<by[].agent, comma-separated>)
 - ...
 
@@ -58,11 +62,11 @@ If an agent drops out with "Operation not permitted", your own sandbox stopped c
 
 ## Sharing a result
 
-Every page has a Share menu (copy as Markdown, download, save as PDF), so pointing the user at it is often enough. `cadre show <run> --format md --json` writes the page as Markdown, to paste into a doc or an issue.
+Every page (`debate.html`, `onepager.html`, `mock.html`) embeds Cadre's interactive viewer and carries a Share menu (copy as Markdown, download a clean offline copy, save as Summary or Full PDF), so pointing the user at the local file is often enough. `cadre show <run> --format md --json` writes the page as Markdown (including the panel-movement table) to paste into a doc or issue.
 
-A link means uploading the page. Run `cadre share` only when the user asks for a link, never on your own:
+A live interactive link means uploading the run. Run `cadre share` only when the user asks for a link, never on your own:
 
-1. `cadre share <run> --dry-run --json`, and tell the user what would be uploaded, where (a secret GitHub gist by default: anyone with the link can read it) and each warning (files the run could read, anything that looks like a secret).
-2. Only when they agree: `cadre share <run> --yes --json`, and give them `url`. `cadre share <run> --remove --json` takes it down.
+1. `cadre share <run> --dry-run --json`, and tell the user what would be uploaded (`<slug>.md` and `cadre.json`), where (a secret GitHub gist by default: anyone with the link can read it) and each warning (files the run could read, anything that looks like a secret).
+2. Only when they agree: `cadre share <run> --yes --json`, and give them `url` (the live interactive viewer link `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, plus `gist_url` as fallback). `cadre share <run> --remove --json` takes it down.
 
 Never call cadre from inside a turn that cadre started.

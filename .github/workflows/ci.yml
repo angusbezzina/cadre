@@ -17,3 +17,37 @@ jobs:
       - run: cargo fmt --check
       - run: cargo clippy --all-targets -- -D warnings
       - run: cargo test
+      - name: Validate static viewer self-containment and syntax
+        run: |
+          python3 - <<'PY'
+          import os, re, subprocess, tempfile
+          path = "viewer/index.html"
+          html = open(path, encoding="utf-8").read()
+          size = len(html.encode("utf-8"))
+          assert size < 1_000_000, f"viewer/index.html exceeds 1 MB ({size} bytes)"
+          lower = html.lower()
+          for attr in ["src=", "srcset=", "href=", "url("]:
+              i = 0
+              while True:
+                  j = lower.find(attr, i)
+                  if j < 0:
+                      break
+                  at = j + len(attr)
+                  rest = lower[at:].lstrip("\"' ")
+                  is_a = attr == "href=" and lower[lower.rfind("<", 0, at):].startswith("<a ")
+                  if (rest.startswith("http://") or rest.startswith("https://") or rest.startswith("//")) and not is_a:
+                      raise SystemExit(f"external reference in viewer: {html[j:j+60]}")
+                  i = at
+          assert "@import" not in lower, "@import found in viewer/index.html"
+          scripts = re.findall(r"<script>(.*?)</script>", html, re.S)
+          assert scripts, "no inline scripts found in viewer/index.html"
+          for idx, sc in enumerate(scripts):
+              with tempfile.NamedTemporaryFile("w", suffix=".js", delete=False) as tf:
+                  tf.write(sc)
+                  name = tf.name
+              try:
+                  subprocess.run(["node", "--check", name], check=True)
+              finally:
+                  os.unlink(name)
+          print(f"viewer/index.html ok ({size} bytes, {len(scripts)} scripts)")
+          PY

@@ -68,10 +68,18 @@ pub const CHEVRON: &str = r#"<svg class="chev" width="16" height="16" viewBox="0
 pub const CROWN: &str = r#"<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11.562 3.266a.5.5 0 0 1 .876 0L15.39 8.87a1 1 0 0 0 1.516.294L21.183 5.5a.5.5 0 0 1 .798.519l-2.834 10.246a1 1 0 0 1-.956.734H5.81a1 1 0 0 1-.957-.734L2.02 6.02a.5.5 0 0 1 .798-.519l4.276 3.664a1 1 0 0 0 1.516-.294z"/><path d="M5 21h14"/></svg>"#;
 
 /// The mark for an agent name such as `claude`, `codex:gpt-5` or `ollama:qwen3`.
-fn mark(agent: &str) -> Option<&'static str> {
+pub fn mark(agent: &str) -> Option<&'static str> {
     let base = agent.split(':').next().unwrap_or(agent).trim();
     let name = MARK_OF.iter().find(|(p, _)| *p == base)?.1;
     MARKS.iter().find(|(m, _)| *m == name).map(|(_, svg)| *svg)
+}
+
+/// The raw inline SVG and icon kind (`"mark"` or `"bot"`) for an agent.
+pub fn raw_icon(agent: &str) -> (&'static str, &'static str) {
+    match mark(agent) {
+        Some(svg) => (svg, "mark"),
+        None => (BOT, "bot"),
+    }
 }
 
 /// The icon beside an agent's name. Decorative: the name is always shown too.

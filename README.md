@@ -28,7 +28,7 @@ cadre collab epic "Offline mode for the iOS app" && cadre apply last --yes
 
 ### What a verdict looks like
 
-Each debate prints a brief in your terminal and writes a self-contained offline `debate.html` report (light and dark) that you can open in a browser or forward to a teammate. Below is a panel run across Claude Code (`claude`), OpenAI Codex CLI (`codex`) and Google Antigravity CLI (`agy`):
+Each debate prints a brief in your terminal (including a compact "How the panel moved" summary) and writes a self-contained offline `debate.html` report powered by Cadre's interactive JSON viewer — featuring a Stance-Shift Strip, side-by-side Compare Agents columns, click-to-filter Agent Spotlight, light/dark themes, and scoped Summary vs Full PDF export. Share any run as a live interactive URL with `cadre share last`. Below is a panel run across Claude Code (`claude`), OpenAI Codex CLI (`codex`) and Google Antigravity CLI (`agy`):
 
 ```sh
 cadre debate "Should a small SaaS team run its background job queue on Postgres (SKIP LOCKED) or adopt a dedicated broker like Redis or SQS from day one?" \
@@ -74,7 +74,12 @@ Decision
 
   Consensus of 3; best stated by claude (claude-opus-5-5)
 
-Why
+How the panel moved
+  claude [B]   35.0  held      — Use a maintained SKIP LOCKED library on Postgres...
+  codex  [C]   35.0  revised   — moved by B: cap worker concurrency during drain
+  agy    [A]   31.5  conceded  — moved by B, C: transactional writes matter most
+
+Why (3)
   1. A job and its business write can commit or roll back together in
      Postgres. With a separate broker, a transactional outbox can preserve the
      intent to publish after a crash. (agy, claude, codex)
@@ -85,7 +90,7 @@ Why
      with either design. Reuse the same idempotency key on every retry. (agy,
      claude, codex)
 
-Counterarguments
+Counterarguments (3 answered)
   - Draining a backlog can slow API requests because queue updates and deletes
     consume I/O and create vacuum work, even when average job volume is low.
     (agy, claude, codex)
@@ -109,6 +114,7 @@ Scores (out of 40)
 
 Judged by a panel of every participant (chosen with --judge); nobody scored itself
 Report: ~/.local/state/cadre/runs/20261128-232612-c02f/out/debate.html
+Share: cadre share 20261128-232612-c02f
 More: cadre show 20261128-232612-c02f --length full
 Run: ~/.local/state/cadre/runs/20261128-232612-c02f
 ```
@@ -306,8 +312,8 @@ Small models make weak judges, so when a hosted agent is available in the run, k
 ## Runs, templates and automation
 
 - **Runs:** Each run is saved in `~/.local/state/cadre/runs/<id>/`. Use `cadre runs` to list them, `cadre show <run>` to re-print or re-render a finished run, `cadre resume <run>` to finish an interrupted run, and `cadre rerun <run>` to run the same debate or collab again with different agents or settings. `last` works in place of an id.
-- **Share a page:** Every page has a Share menu: copy it as Markdown, download one clean file, save a PDF, or get a link. `cadre share <run>` uploads it to a secret GitHub gist (or your own host) after showing what it will send and asking; `cadre share <run> --remove` takes it down. See [docs/reference.md](docs/reference.md#sharing).
+- **Share a page:** Every page embeds the unified interactive viewer and has a Share menu: copy as Markdown, download a clean offline copy, save a Summary or Full PDF, or get a live link. `cadre share <run>` uploads `<slug>.md` and `cadre.json` to a secret GitHub gist and returns a live interactive viewer URL (`https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, configurable via `[share] viewer_url`) after showing what it will send and asking; `cadre share <run> --remove` takes it down. See [docs/reference.md](docs/reference.md#sharing).
 - **Custom HTML templates:** The `onepager` and `mock` outputs read from a short CSS token block at the top of each template, with no Cadre branding beyond a one-line byline. Export and restyle them with `cadre templates export DIR`, then see [docs/reference.md](docs/reference.md#templates).
-- **Scripts and custom harnesses:** Any harness with shell access can call `cadre` without a skill. `cadre prime` prints a 37-line guide for system prompts, hooks or rules files, and `--json` makes every command return one JSON object on stdout (`cadre schema verdict|collab|event|share` prints its JSON Schema) with progress as NDJSON on stderr. Exit codes and the run directory are in [docs/reference.md](docs/reference.md#the-machine-contract).
+- **Scripts and custom harnesses:** Any harness with shell access can call `cadre` without a skill. `cadre prime` prints a concise guide for system prompts, hooks or rules files, and `--json` makes every command return one JSON object on stdout (`cadre schema verdict|collab|event|share|bundle` prints its JSON Schema) with progress as NDJSON on stderr. Exit codes and the run directory are in [docs/reference.md](docs/reference.md#the-machine-contract).
 
 More documentation: [reference](docs/reference.md), [presets](docs/presets.md), [custom agents](docs/agents.md) and [adapter notes](docs/adapters.md). Licensed under [MIT](LICENSE).

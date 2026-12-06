@@ -343,12 +343,14 @@ impl Recipe for OnePagerRecipe {
     }
     fn html(&self, v: &Value, opts: &EmitOpts) -> Result<Option<String>> {
         let p: OnePager = serde_json::from_value(v.clone())?;
-        let template = match &opts.template {
-            Some(t) => std::fs::read_to_string(t)
-                .with_context(|| format!("reading template {}", t.display()))?,
-            None => TEMPLATE.to_string(),
-        };
-        Ok(Some(fill_template(&template, &p, opts)))
+        if let Some(t) = &opts.template {
+            let template = std::fs::read_to_string(t)
+                .with_context(|| format!("reading template {}", t.display()))?;
+            return Ok(Some(fill_template(&template, &p, opts)));
+        }
+        let bundle = crate::bundle::Bundle::from_onepager(&p, opts, false);
+        let local = crate::bundle::local_data_for_collab(opts);
+        Ok(Some(crate::bundle::render_viewer(&bundle, local.as_ref())))
     }
     fn emit(&self, v: &Value, dir: &Path, opts: &EmitOpts) -> Result<Vec<PathBuf>> {
         let p: OnePager = serde_json::from_value(v.clone())?;
@@ -372,7 +374,14 @@ pub fn render(p: &OnePager, opts: &EmitOpts) -> Result<(&'static str, String)> {
     }
     Ok(match opts.format {
         Format::Md => ("onepager.md", markdown(p, opts)),
-        Format::Html => ("onepager.html", fill_template(TEMPLATE, p, opts)),
+        Format::Html => {
+            let bundle = crate::bundle::Bundle::from_onepager(p, opts, false);
+            let local = crate::bundle::local_data_for_collab(opts);
+            (
+                "onepager.html",
+                crate::bundle::render_viewer(&bundle, local.as_ref()),
+            )
+        }
     })
 }
 
@@ -421,6 +430,10 @@ fn byline(opts: &EmitOpts) -> String {
         s.push_str(&format!(", {}", opts.date));
     }
     s
+}
+
+pub fn markdown_for(p: &OnePager, opts: &EmitOpts) -> String {
+    markdown(p, opts)
 }
 
 fn markdown(p: &OnePager, opts: &EmitOpts) -> String {
@@ -783,19 +796,28 @@ mod tests {
 
     #[test]
     fn html_escapes_and_attributes() {
+        // Default HTML uses the unified embedded JSON viewer with script-safe escaping.
         let (name, html) = render(&sample(), &opts(Format::Html)).unwrap();
         assert_eq!(name, "onepager.html");
         assert!(!html.contains("<script>alert"));
-        assert!(html.contains("&lt;script&gt;"));
-        assert!(html.contains("<strong>p95 drops to 40 ms</strong>"));
-        assert!(html.contains("data-agent=\"2\""));
-        assert!(html.contains(">claude</span>"));
-        assert!(html.contains("<details class=\"perspective\""));
-        assert!(html.contains("<span class=\"lean against\">Against</span>"));
-        assert!(html.contains("agent-icon") && !html.contains("swatch"));
-        assert!(!html.contains("{{"));
-        // Each agent keeps its row: A (codex) comes before B (claude).
-        let why = &html[html.find("id=\"why\"").unwrap()..];
+        assert!(html.contains("\\u003cscript>alert(1)\\u003c/script>"));
+        assert!(html.contains("id=\"cadre-bundle\""));
+        assert!(html.contains("**p95 drops to 40 ms**"));
+        assert!(html.contains("\"displayName\":\"claude\""));
+        assert!(html.contains("\"lean\":\"against\""));
+        assert!(html.len() < 1_000_000);
+        // Classic built-in slot template still escapes and attributes cleanly for custom templates.
+        let classic = fill_template(TEMPLATE, &sample(), &opts(Format::Html));
+        assert!(!classic.contains("<script>alert"));
+        assert!(classic.contains("&lt;script&gt;"));
+        assert!(classic.contains("<strong>p95 drops to 40 ms</strong>"));
+        assert!(classic.contains("data-agent=\"2\""));
+        assert!(classic.contains(">claude</span>"));
+        assert!(classic.contains("<details class=\"perspective\""));
+        assert!(classic.contains("<span class=\"lean against\">Against</span>"));
+        assert!(classic.contains("agent-icon") && !classic.contains("swatch"));
+        assert!(!classic.contains("{{"));
+        let why = &classic[classic.find("id=\"why\"").unwrap()..];
         assert!(why.find("Measured p95").unwrap() < why.find("reads go stale").unwrap());
     }
 
@@ -818,10 +840,13 @@ mod tests {
         assert_eq!(views.len(), 2);
         assert_eq!(views[0].claims.len(), 2);
         let (_, html) = render(&p, &opts(Format::Html)).unwrap();
+        assert!(html.contains("id=\"cadre-bundle\""));
+        assert!(html.contains("p95 40 ms.") && html.contains("Fewer calls."));
+        let classic = fill_template(TEMPLATE, &p, &opts(Format::Html));
         // The first claim stands in for the missing gist; the rest open below it.
-        assert!(html.contains("<span class=\"gist\">p95 40 ms.</span>"));
-        assert!(html.contains("Fewer calls."));
-        assert!(html.contains("<div class=\"line\">"));
+        assert!(classic.contains("<span class=\"gist\">p95 40 ms.</span>"));
+        assert!(classic.contains("Fewer calls."));
+        assert!(classic.contains("<div class=\"line\">"));
         // Old content round-trips without losing its evidence.
         let v = OnePagerRecipe
             .validate(&serde_json::to_value(&p).unwrap())
@@ -881,9 +906,9 @@ mod tests {
     fn the_page_fetches_nothing_and_carries_its_share_menu() {
         let (_, html) = render(&sample(), &opts(Format::Html)).unwrap();
         assert_eq!(crate::share::external_refs(&html), Vec::<String>::new());
-        assert!(html.contains("id=\"share-data\""));
+        assert!(html.contains("id=\"cadre-bundle\""));
         assert!(html.contains("<meta name=\"cadre-file\" content=\"cache-the-feed\">"));
-        let data = &html[html.find("id=\"share-data\">").unwrap()..];
+        let data = &html[html.find("id=\"cadre-bundle\">").unwrap()..];
         assert!(
             data.contains("# Cache The Feed")
                 && !data[..data.find("</script>").unwrap()].contains("<s")

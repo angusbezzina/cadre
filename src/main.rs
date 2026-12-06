@@ -1,4 +1,5 @@
 mod agent;
+mod bundle;
 mod collab;
 mod config;
 mod debate;
@@ -197,6 +198,7 @@ enum SchemaName {
     Collab,
     Event,
     Share,
+    Bundle,
 }
 
 #[derive(Args)]
@@ -532,6 +534,7 @@ fn finish_debate(cfg: &Config, store: &Store, inputs: &DebateInputs, json: bool)
     if let Some(dest) = &inputs.out {
         report = report::write(&store.dir, &verdict, dest, elapsed)?;
     }
+    verdict.movement = Some(bundle::derive_movement(Some(&store.dir), &verdict));
     verdict.files = vec![report.display().to_string()];
     let v = serde_json::to_value(&verdict)?;
     store.save_result(&v)?;
@@ -851,6 +854,9 @@ fn cmd_show(
                 _ => report::write(&dir, &verdict, &dest, None)?,
             };
             verdict.files = vec![path.display().to_string()];
+        }
+        if verdict.movement.is_none() {
+            verdict.movement = Some(bundle::derive_movement(Some(&dir), &verdict));
         }
         let shown = serde_json::to_value(&verdict)?;
         print(&shown, json, || {
@@ -1335,6 +1341,7 @@ fn output_schema(name: SchemaName) -> Value {
                 "participants": {"type": "array", "items": {"type": "object", "properties": {
                     "label": str_, "agent": str_, "model": nullable, "final_position": str_,
                     "final_stance": {"enum": ["hold", "revise", "concede", null]}, "degraded": {"type": "boolean"}, "failed": nullable}}},
+                "movement": {"type": ["object", "null"]},
                 "rounds_run": {"type": "integer"}, "files": strs, "run_dir": str_
             }
         }),
@@ -1375,9 +1382,10 @@ fn output_schema(name: SchemaName) -> Value {
             "required": ["schemaVersion", "run"],
             "properties": {
                 "schemaVersion": {"const": store::SCHEMA_VERSION}, "run": str_,
-                "url": nullable, "target": {"enum": ["gist", "command"]}, "dry_run": {"type": "boolean"},
+                "url": nullable, "gist_url": nullable, "target": {"enum": ["gist", "command"]}, "dry_run": {"type": "boolean"},
                 "files": strs, "warnings": strs, "pages": strs, "removed": str_
             }
         }),
+        SchemaName::Bundle => bundle::schema(),
     }
 }
