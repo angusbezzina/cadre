@@ -6,20 +6,58 @@
 
 Asking one model gives you one confident answer with its own blind spots. Pasting between chat tabs gives you groupthink or a wall of transcript.
 
-Cadre runs independent models through blind openings, anonymised rebuttals and a scored judgement. It returns the decision first, which models backed each argument, and which counterarguments remain open.
+Cadre runs independent models through **blind openings**, **anonymised rebuttals**, and a **scored verdict**, returning the decision first, which models backed each argument, and which counterarguments remain open.
 
-It has no daemon, no database and no credentials of its own: it starts the agent CLIs you are already signed in to, so your existing subscriptions pay for the calls, alongside any local model server or API key you configure.
+- **Structured reasoning, not groupthink** — models answer in isolation before critiquing anonymised positions, showing who held, revised, or conceded.
+- **Uses what you already have** — no daemon, database, or separate account; Cadre invokes your signed-in agent CLIs alongside local model servers and hosted APIs.
+- **Decision-ready artifacts** — concise terminal briefs, self-contained interactive HTML reports, decision one-pagers, UI mocks, and Beads epics.
+- **Safe by default** — agents run isolated with tools disabled and local project instructions skipped unless you explicitly opt in.
+
+## Contents
+
+- [Quick start](#quick-start)
+- [What you can run](#what-you-can-run)
+- [How it works](#how-it-works)
+- [Supported agents](#supported-agents)
+- [Sharing and automation](#sharing-and-automation)
+- [Agent skill (recommended)](#agent-skill-recommended)
+- [Documentation](#documentation)
+- [License](#license)
+
+## Quick start
+
+macOS or Linux (on Windows, use WSL):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/angusbezzina/cadre/main/install.sh | sh
+```
+
+Or build from source with Rust (1.80+):
+
+```sh
+cargo install --git https://github.com/angusbezzina/cadre
+```
+
+Check which agents are ready on your machine and run your first debate:
+
+```sh
+cadre agents          # see which CLIs, local servers, and API keys are ready
+cadre init            # optional: save your default roster and judge to ~/.config/cadre/config.toml
+cadre debate "Should our public API use cursor pagination or offset pagination?"
+```
+
+With no roster configured, Cadre automatically picks your installed `claude`, `codex`, and `agy` agents (adding a local Ollama model if fewer than two are available). The default judge is your most-used agent, ranked from session file timestamps only (transcripts are never read). Pass `--judge panel` to have every participant judge and drop self-scores.
 
 ## What you can run
 
 ```sh
-# Argue a trade-off out and score the reasoning
+# Argue a trade-off and score the reasoning
 cadre debate "Monolith or microservices for a three-person startup?"
 
-# Produce a shareable decision memo (Markdown or self-contained HTML)
+# Produce a decision memo (Markdown or self-contained HTML)
 cadre collab onepager "Spike: passkeys as primary sign-in" --format html --out .
 
-# Draft an interactive offline UI mock (web, desktop or mobile frame)
+# Draft an interactive offline UI mock (web, desktop, or mobile frame)
 cadre collab mock "Settings page with a danger zone" --shell web --out .
 
 # Break a feature into tasks and apply the plan with bd (Beads)
@@ -29,11 +67,11 @@ cadre collab epic "Offline mode for the iOS app" && cadre apply last --yes
 cadre share
 ```
 
-### What a verdict looks like
+### Example verdict
 
-Each debate prints a compact brief in your terminal — decision first, a **How the panel moved** table, attributed arguments, and answered vs. open counterarguments — and writes a self-contained offline `debate.html` powered by Cadre's unified JSON viewer (zero external requests, light/dark themes, **Panel movement** Stance-Shift Strip, side-by-side **Compare agents** columns, click-to-filter **Agent Spotlight**, and scoped **Summary** vs. **Full** PDF export).
+Every debate prints a compact terminal brief (decision first, panel movement, attributed arguments, and answered vs. open counterarguments) and writes a self-contained offline `debate.html` report with light/dark themes, side-by-side agent comparison, click-to-filter Agent Spotlight, and Summary/Full PDF export.
 
-Run `cadre share` to upload `<slug>.md` and `cadre.json` to a secret GitHub gist and get a live interactive URL (`https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`), or use `cadre share --dry-run` to preview files and warnings first. Below is a panel run across Claude Code (`claude`), OpenAI Codex CLI (`codex`) and Google Antigravity CLI (`agy`):
+Below is a panel run across Claude Code (`claude`), OpenAI Codex CLI (`codex`), and Google Antigravity CLI (`agy`):
 
 ```sh
 cadre debate "Should a small SaaS team run its background job queue on Postgres (SKIP LOCKED) or adopt a dedicated broker like Redis or SQS from day one?" \
@@ -126,37 +164,101 @@ Run: ~/.local/state/cadre/runs/20261128-232612-c02f
 
 </details>
 
-A debate or collaboration takes a few minutes, so Cadre fits decisions with real trade-offs (architecture, RFCs, product specs, UI options) rather than quick lookups or direct code edits.
+A run takes a few minutes, so Cadre is best suited to decisions with real trade-offs (architecture, RFCs, specs, UI options) rather than quick lookups or direct code edits.
 
-## Quick start
+## How it works
 
-macOS or Linux (on Windows, use WSL):
+### Debate
+
+1. **Opening** — every agent answers blind, in parallel, preventing anchoring.
+2. **Rebuttal** (`--rounds`, default `1`) — agents read anonymised positions, address the strongest objection, and hold, revise, or concede. Rounds stop early once positions converge.
+3. **Judging** — a judge (or `--judge panel`, which drops self-scores) reads the anonymised transcript, scores each agent out of 40 (`evidence`, `logic`, `objection`, `practicality`), and picks a winner, consensus, or tie.
+
+Replies enforce word limits to stay concise. Re-render any finished run with `cadre show last --length full` to inspect conceded points, score reasons, and full turns without making new model calls. See [docs/reference.md](docs/reference.md) for all flags (`--agents`, `--judge`, `--rounds`, `--length`, `--grounded`, `--context`).
+
+### Collaborate
+
+Collaboration runs a four-stage pipeline: **Draft** (blind) → **Critique** (anonymised peer review) → **Synthesis** (merged by `--lead`, default first in roster) → **Check** (peer + automated checks, with at most one fix pass).
+
+| Recipe | Output |
+| --- | --- |
+| `onepager` | Decision memo with answer first, attributed rationale, overruled opinions, and next steps (`--format md` or offline `html`). |
+| `mock` | Self-contained `mock.html` with tabbed screens inside sandboxed viewports (`--shell web\|desktop\|mobile`), light/dark, zero external requests. |
+| `epic` | `epic.json`, `epic.md`, and `apply.sh`. Preview with `cadre apply <run>`, or create the epic, tasks, and dependencies in [bd](https://github.com/gastownhall/beads) (Beads) with `--yes`. |
+
+### Safety by default
+
+Where supported by the CLI, agents run in an empty directory with tools disabled and project instruction files (`CLAUDE.md`, `AGENTS.md`, hooks, MCP servers) skipped so they cannot edit your workspace or inherit local prompts.
+
+- Pass `--grounded` to allow read-only access to the current directory.
+- Pass `--context FILE` (repeatable) to share specific files explicitly.
+- `CADRE_DEPTH` prevents an agent started by `cadre` from recursively invoking `cadre`.
+
+Per-adapter isolation details and exceptions are documented in [docs/adapters.md](docs/adapters.md).
+
+## Supported agents
+
+Cadre ships with **35 built-in presets** across three categories and lets you mix them freely in a single run. Pin a specific model with `agent:model` (for example `claude:opus` or `ollama:qwen3:8b`).
+
+| Category | Examples | Auth / setup |
+| --- | --- | --- |
+| **Agent CLIs** | `claude`, `codex`, `agy`, `opencode`, `copilot`, `cursor-agent`, `gemini`, `qwen`, `kimi`, `goose`, `crush`, `amp` | Uses your existing signed-in CLI subscription |
+| **Local servers** | `ollama`, `lmstudio`, `llamacpp`, `mlx`, `vllm`, `localai`, `jan`, `koboldcpp` | Free on your machine (`<preset>:<model>`) |
+| **Hosted APIs** | `openai-api`, `anthropic-api`, `gemini-api`, `openrouter`, `xai`, `deepseek`, `mistral`, `groq`, `together`, `bedrock`, `vertex`, `ollama-cloud` | Environment variable read at call time, never saved to disk |
+
+See [docs/presets.md](docs/presets.md) for the full list of all 35 presets, endpoints, and verification status, or [docs/agents.md](docs/agents.md) to add any custom CLI or OpenAI-/Ollama-/Anthropic-compatible server in `~/.config/cadre/config.toml`.
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/angusbezzina/cadre/main/install.sh | sh
+# Mix cloud subscriptions with a local model
+cadre debate "Server-side sessions or JWTs for a B2B web app?" --agents claude,codex,ollama:qwen3:8b
+
+# Local only (no cloud calls)
+cadre debate "How should we structure this module?" \
+  --agents ollama:qwen3:8b,ollama:llama3.2:3b --judge ollama:qwen3:8b
+
+# Inspect, diagnose, and save your default roster
+cadre agents --all
+cadre doctor
+cadre agents test ollama:qwen3:8b
+cadre agents use claude codex ollama:qwen3:8b
 ```
 
-Or build from source with Rust: `cargo install --git https://github.com/angusbezzina/cadre`.
-
-Then check which agents are ready on your machine and run a debate:
+<details>
+<summary><b>Tip: Using Ollama (local models, remote GPU hosts, and Ollama Cloud)</b></summary>
 
 ```sh
-cadre agents          # see which CLIs, local servers and API keys are ready
-cadre init            # optional: write ~/.config/cadre/config.toml with your roster and judge
-cadre debate "Should our public API use cursor pagination or offset pagination?"
+ollama pull qwen3:8b
+cadre agents test ollama:qwen3:8b
+cadre debate "Should we split our monorepo?" --agents claude,ollama:qwen3:8b
 ```
 
-With no roster configured, Cadre automatically picks your installed `claude`, `codex` and `agy` agents in that order (up to four if you define custom `auto = true` agents), adding a local Ollama model if fewer than two are available. The default judge is your most-used agent, ranked from session file timestamps only (transcripts are never read). Pass `--judge panel` to have every participant judge and drop self-scores.
+Use the exact model name and tag from `ollama list`. For a remote Ollama host, override `base_url` in `~/.config/cadre/config.toml`:
 
-## Use it from inside your agent
+```toml
+[agents.ollama]
+base_url = "http://gpu-box:11434"
+```
 
-You don't have to leave Claude Code, Codex or Antigravity to get a second opinion. Install Cadre's built-in skill, then ask your agent something like "debate this with the other agents" or "get a second opinion from the other models".
+Ollama Cloud works either via local Ollama after `ollama signin` (`ollama:<model>:cloud`) or directly with `OLLAMA_API_KEY` (`ollama-cloud:<model>`). Small models make weak judges, so keep a hosted model as `--judge` when available.
+
+</details>
+
+## Sharing and automation
+
+- **Managing runs** — runs are saved under `~/.local/state/cadre/runs/<id>/`. Use `cadre runs`, `cadre show <run>`, `cadre resume <run>`, and `cadre rerun <run>` (`last` works in place of an ID).
+- **Sharing results** — every HTML report includes an offline Share menu (copy Markdown, download clean HTML, save Summary/Full PDF). Run `cadre share` to publish a secret GitHub gist and get a live interactive viewer URL (`--dry-run` to inspect warnings first, `--remove` to delete). See [docs/reference.md#sharing](docs/reference.md#sharing).
+- **Custom HTML templates** — export and restyle `onepager` and `mock` CSS tokens with `cadre templates export DIR`. See [docs/reference.md#templates](docs/reference.md#templates).
+- **Scripts and custom harnesses** — call `cadre` directly without a skill: `cadre prime` prints a concise harness guide, `--json` emits a single JSON object on stdout with NDJSON progress on stderr, and `cadre schema verdict|collab|event|share|bundle` prints JSON Schemas. See [docs/reference.md#the-machine-contract](docs/reference.md#the-machine-contract).
+
+## Agent skill (recommended)
+
+> Installing the skill is **optional** — Cadre works standalone from any terminal or script. However, we **recommend** installing it if you work inside Claude Code, Codex, or Antigravity so you can ask your agent to *"debate this with the other agents"* or *"get a second opinion"* without leaving your session.
 
 ```sh
 cadre skill install
 ```
 
-The embedded `SKILL.md` teaches your agent when a decision is worth a debate and how to write the question in full. It also checks before sharing repo files with other vendors and relays the verdict word for word with each model's arguments and counterarguments.
+The embedded `SKILL.md` teaches your agent when a decision is worth a debate, how to frame the question in full, when to confirm before sharing repository files with other vendors, and how to relay the verdict and counterarguments faithfully.
 
 `cadre skill install` writes to:
 
@@ -166,159 +268,22 @@ The embedded `SKILL.md` teaches your agent when a decision is worth a debate and
 | `~/.claude/skills/cadre/SKILL.md` | Claude Code | `claude` is on your `PATH` |
 | `~/.gemini/config/skills/cadre/SKILL.md` | Antigravity | `agy` is on your `PATH` |
 
-Pass `--agents shared,claude` (`codex` is an alias for `shared`) to limit which paths are written, or `--dry-run` to preview. Because the skill is embedded in the binary, rerun `cadre skill install` after an upgrade and restart any running agent.
+Pass `--agents shared,claude` (`codex` aliases `shared`) to target specific paths, or `--dry-run` to preview. Because the skill is embedded in the binary, rerun `cadre skill install` after upgrading `cadre` and restart any running agent.
 
-Other ways to install the same skill:
+Alternative install methods:
 
-- Claude Code plugin: `/plugin marketplace add angusbezzina/cadre`, then `/plugin install cadre@cadre`.
-- The `skills` CLI: `npx skills add angusbezzina/cadre --skill cadre`.
+- **Claude Code plugin:** `/plugin marketplace add angusbezzina/cadre`, then `/plugin install cadre@cadre`.
+- **`skills` CLI:** `npx skills add angusbezzina/cadre --skill cadre`.
 
-Each route installs only the instructions; the agent still calls the `cadre` binary, so install `cadre` first. It works from local agents running on your machine, not from a browser chat.
+Each method installs only the skill instructions; your agent still invokes the `cadre` binary, so install `cadre` first. The skill works from local agents running on your machine, not from a browser chat.
 
-## How it works
+## Documentation
 
-### Debate
+- [Reference](docs/reference.md) — judge selection, `--length` levels, word limits, templates, sharing, and the `--json` contract.
+- [Presets](docs/presets.md) — all 35 built-in agent CLIs, local servers, and hosted APIs.
+- [Custom agents](docs/agents.md) — adding any CLI or OpenAI-/Ollama-/Anthropic-compatible server in `config.toml`.
+- [Adapter notes](docs/adapters.md) — per-agent sandboxing, isolation details, and verification notes.
 
-1. **Opening.** Every agent answers blind, in parallel, so no model anchors on another's position.
-2. **Rebuttal** (`--rounds`, default `1`). Each agent reads the other positions anonymised by letter, answers the strongest objection, and holds, revises or concedes. Rounds stop early once positions converge or every agent holds.
-3. **Judging.** A judge reads the anonymised transcript, scores each participant out of 40 (`evidence`, `logic`, `objection`, `practicality`), and picks a winner, a consensus or a tie. If a single judge also debated, the result flags it; `--judge panel` avoids self-scoring.
+## License
 
-Every turn has enforced word limits to keep replies concise. Use `--length short|page|full` to control how much is shown: `cadre show last --length full` expands the terminal summary (conceded points, score reasons, final positions) and re-renders `debate.html` with every turn and judge ballot, with no new calls.
-
-Useful flags: `--agents claude,codex,ollama:llama3.2:3b`, `--judge <agent>|panel`, `--rounds N`, `--length short|page|full`, `--grounded` and `--context FILE`. Judge selection, length levels and word limits are in [docs/reference.md](docs/reference.md).
-
-### Collaborate
-
-1. **Draft.** Every agent drafts blind.
-2. **Critique.** Each agent reviews the other drafts anonymously, noting what to keep, what to change and what is missing.
-3. **Synthesis.** The lead (`--lead`, default first in the roster) merges the drafts and records where each part came from.
-4. **Check.** The other agents check the result alongside Cadre's own checks. There is one fix pass at most; anything still failing is reported.
-
-| Recipe | Output |
-| --- | --- |
-| `onepager` | A one-pager answering a question: the answer first, rationale citing each agent's evidence, differing opinions with why each was overruled, and the next step. `--format md` or `html` (embedded JSON viewer with Agent Spotlight, light and dark, offline). |
-| `mock` | One self-contained `mock.html` with tabbed screens rendered inside sandboxed viewports framed in a browser, desktop window or phone (`--shell web\|desktop\|mobile`). Light and dark, no external requests. |
-| `epic` | `epic.json`, `epic.md` and `apply.sh`. `cadre apply <run>` prints the plan; `--yes` creates the epic, features, tasks and dependencies in [bd](https://github.com/gastownhall/beads) (Beads). |
-
-### Safe by default
-
-Where the CLI supports it, agents run by default with their tools off in an empty directory, and project instruction files (`CLAUDE.md`, `AGENTS.md`, hooks, MCP servers) are skipped so they cannot edit your workspace or inherit local prompts.
-
-- Pass `--grounded` to let supported agents read the current directory (read-only).
-- Pass `--context FILE` (repeatable) to share specific files explicitly.
-- `CADRE_DEPTH` prevents an agent started by `cadre` from calling `cadre` again.
-
-Per-adapter isolation details, exceptions and agents without a read-only mode are listed in [docs/adapters.md](docs/adapters.md).
-
-## Where it works
-
-Cadre mixes three kinds of agent in a single run: the agent CLIs already signed in on your machine, local model servers and hosted APIs. Pin a specific model with `agent:model` (for example `claude:opus` or `ollama:qwen3:8b`).
-
-```sh
-# Your signed-in Claude, Codex and Antigravity subscriptions (the default)
-cadre debate "Should we migrate from REST to GraphQL?"
-
-# Cloud subscriptions plus a local model
-cadre debate "Server-side sessions or JWTs for a B2B web app?" --agents claude,codex,ollama:qwen3:8b
-
-# Local only (no cloud calls)
-cadre debate "How should we structure this module?" \
-  --agents ollama:qwen3:8b,ollama:llama3.2:3b --judge ollama:qwen3:8b
-
-# One API key across vendors via OpenRouter
-cadre debate "Event sourcing vs CRUD for billing?" \
-  --agents openrouter:anthropic/claude-sonnet-4,openrouter:openai/gpt-5,openrouter:google/gemini-2.5-pro \
-  --judge panel
-```
-
-Check and configure what is available here:
-
-```sh
-cadre agents                  # what is usable right now
-cadre agents --all            # every built-in preset
-cadre doctor                  # explains what isn't working and how to fix it
-cadre agents test <agent>     # end-to-end check (plain reply, JSON schema, 24 KB prompt)
-cadre agents use claude codex ollama:qwen3:8b   # save your default roster
-```
-
-API keys are read from the environment when a call is made and never written to a file. Any other CLI or OpenAI-, Ollama- or Anthropic-compatible server (a gateway or your own script) takes a few lines in `~/.config/cadre/config.toml`, with no code changes needed. See [docs/agents.md](docs/agents.md).
-
-<details>
-<summary><b>All 35 built-in presets</b></summary>
-
-`†` marks a preset written from vendor docs and `--help` that has not yet been run on a live account or key. It works the same way, so check it with `cadre agents test <agent>` first. Full details and endpoints are in [docs/presets.md](docs/presets.md).
-
-**Agent CLIs (existing subscription pays)**
-
-| Preset | You need |
-| --- | --- |
-| `claude` | Claude Code, signed in |
-| `codex` | OpenAI Codex CLI, `codex login` done |
-| `agy` | Google Antigravity CLI, signed in with a Google AI plan |
-| `opencode` | opencode, configured for a provider (`opencode:<provider/model>`) |
-| `copilot` † | GitHub Copilot CLI, signed in |
-| `cursor-agent` † | Cursor's CLI, `cursor-agent login` done |
-| `kimi` † | Kimi Code, signed in |
-| `qwen` † | Qwen Code, set up with any auth |
-| `goose` † | Goose, `goose configure` done |
-| `crush` † | Crush, with a provider |
-| `amp` † | Amp, `amp login` done |
-| `gemini` † | Gemini CLI with a Code Assist licence or API key (Google AI plans use `agy`) |
-
-**Local model servers (free, on your machine; use `<preset>:<model>`)**
-
-| Preset | You need |
-| --- | --- |
-| `ollama` | Ollama running with a model pulled |
-| `lmstudio` | LM Studio's server (`lms server start`) |
-| `llamacpp` | `llama-server` (port 9931) |
-| `mlx` | `mlx_lm.server` on Apple silicon |
-| `vllm` †, `localai` †, `jan` †, `koboldcpp` † | The server running on its default port |
-
-**Hosted APIs (API key in the environment; use `<preset>:<model>`)**
-
-| Preset | Key / Auth |
-| --- | --- |
-| `openai-api` | `OPENAI_API_KEY` |
-| `openrouter` | `OPENROUTER_API_KEY` (one key, many vendors) |
-| `anthropic-api` † | `ANTHROPIC_API_KEY` |
-| `gemini-api` † | `GEMINI_API_KEY` |
-| `xai` †, `deepseek` †, `mistral` †, `groq` †, `together` †, `fireworks` †, `cerebras` †, `moonshot` † | `XAI_API_KEY`, `DEEPSEEK_API_KEY`, `MISTRAL_API_KEY`, `GROQ_API_KEY`, `TOGETHER_API_KEY`, `FIREWORKS_API_KEY`, `CEREBRAS_API_KEY`, `MOONSHOT_API_KEY` |
-| `ollama-cloud` † | `OLLAMA_API_KEY` |
-| `bedrock` † | `AWS_BEARER_TOKEN_BEDROCK` and `AWS_REGION` (open-weight models; not Claude) |
-| `vertex` † | `gcloud auth login` and `GOOGLE_CLOUD_PROJECT` |
-
-</details>
-
-<details>
-<summary><b>Using Ollama (local models, remote GPU hosts and Ollama Cloud)</b></summary>
-
-```sh
-ollama pull qwen3:8b                      # any model from `ollama list`
-cadre agents test ollama:qwen3:8b         # checks it answers in the shape cadre needs
-cadre debate "Should we split our monorepo into separate repos?" --agents claude,ollama:qwen3:8b
-```
-
-The part after `ollama:` is the model name exactly as Ollama lists it, tag included. To include it on every run: `cadre agents use claude codex ollama:qwen3:8b`.
-
-For Ollama on another machine, override the address in `~/.config/cadre/config.toml`:
-
-```toml
-[agents.ollama]
-base_url = "http://gpu-box:11434"
-```
-
-Ollama's cloud models work two ways: signed in with `ollama signin`, use them via your local Ollama with their `:cloud` tag (`ollama:kimi-k3:cloud`). Without Ollama installed, create a key at `ollama.com/settings/keys`, export `OLLAMA_API_KEY`, and use `ollama-cloud:<model>`.
-
-Small models make weak judges, so when a hosted agent is available in the run, keep it as the `--judge`.
-
-</details>
-
-## Runs, templates and automation
-
-- **Runs:** Each run is saved in `~/.local/state/cadre/runs/<id>/`. Use `cadre runs` to list them, `cadre show <run>` to re-print or re-render a finished run, `cadre resume <run>` to finish an interrupted run, and `cadre rerun <run>` to run the same debate or collab again with different agents or settings. `last` works in place of an id.
-- **Share a page:** Every page embeds the unified interactive viewer and has a Share menu: copy as Markdown, download a clean offline copy, save a Summary or Full PDF, or get a live link. `cadre share` (or `cadre share <run>`) uploads `<slug>.md` and `cadre.json` to a secret GitHub gist and returns a live interactive viewer URL (`https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, configurable via `[share] viewer_url`); use `--dry-run` to preview files and warnings first, or `cadre share --remove` to take it down. See [docs/reference.md](docs/reference.md#sharing).
-- **Custom HTML templates:** The `onepager` and `mock` outputs read from a short CSS token block at the top of each template, with no Cadre branding beyond a one-line byline. Export and restyle them with `cadre templates export DIR`, then see [docs/reference.md](docs/reference.md#templates).
-- **Scripts and custom harnesses:** Any harness with shell access can call `cadre` without a skill. `cadre prime` prints a concise guide for system prompts, hooks or rules files, and `--json` makes every command return one JSON object on stdout (`cadre schema verdict|collab|event|share|bundle` prints its JSON Schema) with progress as NDJSON on stderr. Exit codes and the run directory are in [docs/reference.md](docs/reference.md#the-machine-contract).
-
-More documentation: [reference](docs/reference.md), [presets](docs/presets.md), [custom agents](docs/agents.md) and [adapter notes](docs/adapters.md). Licensed under [MIT](LICENSE).
+Licensed under [MIT](LICENSE).
