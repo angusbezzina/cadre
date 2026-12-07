@@ -22,7 +22,6 @@ Cadre runs independent models through **blind openings**, **anonymised rebuttals
 - [Sharing and automation](#sharing-and-automation)
 - [Agent skill (recommended)](#agent-skill-recommended)
 - [Documentation](#documentation)
-- [License](#license)
 
 ## Quick start
 
@@ -283,7 +282,3 @@ Each method installs only the skill instructions; your agent still invokes the `
 - [Presets](docs/presets.md) — all 35 built-in agent CLIs, local servers, and hosted APIs.
 - [Custom agents](docs/agents.md) — adding any CLI or OpenAI-/Ollama-/Anthropic-compatible server in `config.toml`.
 - [Adapter notes](docs/adapters.md) — per-agent sandboxing, isolation details, and verification notes.
-
-## License
-
-Licensed under [MIT](LICENSE).
