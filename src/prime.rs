@@ -24,9 +24,9 @@ Contract (with --json):
   runs: ~/.local/state/cadre/runs/<id>/ (events.ndjson, turns/, result.json, out/).
   `cadre show <id|last> [--length full] [--format md|html]` re-prints a result and writes its page
   again, with no new calls (`--format md`: debate.md, onepager.md or mock.md);
-  `cadre share <id> --dry-run|--yes` uploads Markdown + `cadre.json` to a secret GitHub gist and
-  returns an interactive viewer link (`[share] viewer_url` overrides the host; run only when asked);
-  `--remove` takes it down;
+  `cadre share [<id>] [--dry-run|--remove]` uploads Markdown + `cadre.json` to a secret GitHub gist and
+  returns an interactive viewer link (defaults to `last`; `--dry-run` previews without uploading;
+  `[share] viewer_url` overrides the host; `--remove` takes it down; run only when asked);
   `cadre resume <id>` finishes an interrupted run; `cadre rerun <id> [--agents ..] [--rounds N]
   [--judge ..]` debates a run's question again with its settings unless changed.
 Agents: `cadre agents` lists what is usable (`--all`: every preset, as agent CLIs, local model

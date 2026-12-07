@@ -66,7 +66,7 @@ Every page (`debate.html`, `onepager.html`, `mock.html`) embeds Cadre's interact
 
 A live interactive link means uploading the run. Run `cadre share` only when the user asks for a link, never on your own:
 
-1. `cadre share <run> --dry-run --json`, and tell the user what would be uploaded (`<slug>.md` and `cadre.json`), where (a secret GitHub gist by default: anyone with the link can read it) and each warning (files the run could read, anything that looks like a secret).
-2. Only when they agree: `cadre share <run> --yes --json`, and give them `url` (the live interactive viewer link `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, plus `gist_url` as fallback). `cadre share <run> --remove --json` takes it down.
+1. If the user asks to preview first (or the run was grounded / given sensitive files), run `cadre share [<run>] --dry-run --json` and report the files and any warnings.
+2. When they ask to share: run `cadre share [<run>] --json` (defaults to the latest run; uploads `<slug>.md` and `cadre.json` to a secret GitHub gist), and give them `url` (the live interactive viewer link `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, plus `gist_url` as fallback). `cadre share [<run>] --remove --json` takes it down.
 
 Never call cadre from inside a turn that cadre started.

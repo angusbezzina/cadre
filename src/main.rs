@@ -113,12 +113,14 @@ enum Cmd {
     Rerun(RerunArgs),
     /// Upload a run's page and print a link to it: a secret GitHub gist, or your `[share] command`
     #[command(
-        after_help = "It shows what it will upload, warns about files the run read and anything that looks like a secret, and asks first.\n\nExamples:\n  cadre share last --dry-run     write the files and show what would be sent\n  cadre share last               upload after you say yes\n  cadre share last --yes --json  upload without asking\n  cadre share last --remove      take the newest link down"
+        after_help = "Uploads immediately; use --dry-run to write the files and inspect warnings without uploading.\n\nExamples:\n  cadre share                upload the latest run\n  cadre share --dry-run      write the files and show what would be sent\n  cadre share --remove       take the latest run's link down\n  cadre share <run>          upload a specific run"
     )]
     Share {
+        /// Run id or `last` (defaults to the latest run)
+        #[arg(default_value = "last")]
         run: String,
-        /// Upload without asking
-        #[arg(long)]
+        /// Deprecated no-op (cadre share now uploads directly; use --dry-run to preview)
+        #[arg(long, hide = true)]
         yes: bool,
         /// Write the files and show what would be uploaded; upload nothing
         #[arg(long, conflicts_with = "remove")]
@@ -394,13 +396,12 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
         Cmd::Rerun(a) => cmd_rerun(a, json),
         Cmd::Share {
             run,
-            yes,
+            yes: _,
             dry_run,
             remove,
         } => share::cmd(
             share::Args {
                 run,
-                yes,
                 dry_run,
                 remove,
                 json,

@@ -1,7 +1,7 @@
 //! Sharing a run's page. Every page carries a Share menu (copy the Markdown,
 //! download a clean copy, save a PDF) that works from the saved file alone.
 //! A link is the one thing that needs an upload, so it is a command of its
-//! own, `cadre share`, which shows what it will send and asks first.
+//! own, `cadre share` (with `--dry-run` to preview files and warnings first).
 
 use crate::config::{Config, Format};
 use crate::debate::Verdict;
@@ -11,7 +11,6 @@ use crate::store::{RunInputs, SCHEMA_VERSION};
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::io::IsTerminal;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
@@ -481,7 +480,6 @@ pub fn secrets(text: &str) -> Vec<String> {
 
 pub struct Args {
     pub run: String,
-    pub yes: bool,
     pub dry_run: bool,
     pub remove: bool,
     pub json: bool,
@@ -668,29 +666,9 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
         return Ok(0);
     }
 
-    if !a.yes {
-        if a.json || !std::io::stdin().is_terminal() {
-            return Err(exit(
-                USAGE,
-                format!("cadre share uploads the page to {target}; pass --yes to upload without asking, or --dry-run to see what it would send"),
-            ));
-        }
-        eprintln!("cadre share will upload to {target}:");
-        for (p, body) in &files {
-            eprintln!("  {:<10} {}", kb(body.len()), p.display());
-        }
-        if cfg.share_command.is_none() {
-            eprintln!("Anyone with the link can read them; nobody can find them without it.");
-        }
+    if !a.json {
         for w in &warnings {
             eprintln!("Warning: {w}.");
-        }
-        eprint!("Upload? [y/N] ");
-        let mut answer = String::new();
-        std::io::stdin().read_line(&mut answer)?;
-        if !matches!(answer.trim().to_lowercase().as_str(), "y" | "yes") {
-            eprintln!("Nothing was uploaded.");
-            return Ok(0);
         }
     }
 

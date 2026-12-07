@@ -1272,8 +1272,8 @@ fn share_shows_asks_uploads_links_and_removes() {
     let report = stdout_json(&o)["files"][0].as_str().unwrap().to_string();
     let run_dir = PathBuf::from(stdout_json(&o)["run_dir"].as_str().unwrap());
 
-    // A dry run writes the files and uploads nothing.
-    let o = env.cadre(&["--json", "share", "last", "--dry-run"]);
+    // A dry run writes the files and uploads nothing (defaults to `last` when run is omitted).
+    let o = env.cadre(&["--json", "share", "--dry-run"]);
     assert_eq!(
         o.status.code(),
         Some(0),
@@ -1316,12 +1316,8 @@ fn share_shows_asks_uploads_links_and_removes() {
     );
     assert!(!log.exists(), "a dry run called gh");
 
-    // Without --yes, a script is refused rather than asked.
-    let o = env.cadre(&["--json", "share", "last"]);
-    assert_eq!(o.status.code(), Some(2));
-    assert!(!log.exists());
-
-    let o = env.cadre(&["--json", "share", "last", "--yes"]);
+    // Uploads directly without --yes (and defaults to the latest run).
+    let o = env.cadre(&["--json", "share"]);
     assert_eq!(
         o.status.code(),
         Some(0),
@@ -1362,7 +1358,7 @@ fn share_shows_asks_uploads_links_and_removes() {
         .unwrap()
         .contains(&format!("· {expected_viewer}\n")));
 
-    let o = env.cadre(&["--json", "share", "last", "--remove"]);
+    let o = env.cadre(&["--json", "share", "--remove"]);
     assert_eq!(
         o.status.code(),
         Some(0),
@@ -1375,7 +1371,7 @@ fn share_shows_asks_uploads_links_and_removes() {
     assert!(!run_dir.join("shares.json").exists());
     let after_remove = extract_bundle(&std::fs::read_to_string(&report).unwrap());
     assert!(after_remove.get("shareUrl").is_none() || after_remove["shareUrl"].is_null());
-    let o = env.cadre(&["--json", "share", "last", "--remove"]);
+    let o = env.cadre(&["--json", "share", "--remove"]);
     assert_eq!(o.status.code(), Some(2));
 }
 

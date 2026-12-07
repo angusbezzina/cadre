@@ -62,9 +62,9 @@ Every default local page (`debate.html`, `onepager.html`, `mock.html`) embeds Ca
 - **Share…**: sends the link (when shared) or Markdown through the system share sheet, where the browser has one.
 - **Get a link…**: shows the `cadre share` command, since a saved page can't upload itself.
 
-`cadre share <run>` uploads the run and prints a live interactive viewer URL. By default it creates a secret GitHub gist with the `gh` CLI containing two files: `<slug>.md` (the gist opens on the Markdown summary) and `cadre.json` (the versioned bundle, stripped of local paths and rerun settings). It returns `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, which loads `cadre.json` directly from `gist.githubusercontent.com` without hitting GitHub's REST API rate limit. Anyone with the link can read a secret gist, and it is not listed or searchable.
+`cadre share [<run>]` (defaulting to the latest run) uploads the run and prints a live interactive viewer URL. By default it creates a secret GitHub gist with the `gh` CLI containing two files: `<slug>.md` (the gist opens on the Markdown summary) and `cadre.json` (the versioned bundle, stripped of local paths and rerun settings). It returns `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, which loads `cadre.json` directly from `gist.githubusercontent.com` without hitting GitHub's REST API rate limit. Anyone with the link can read a secret gist, and it is not listed or searchable.
 
-Before uploading, `cadre share` lists the files and their sizes, warns when the run could read your files (`--grounded`, `--context`) or the Markdown/`cadre.json` holds something that looks like a key or token, and asks. `--dry-run` writes the files to the run's `share/` folder and uploads nothing; `--yes` uploads without asking (needed with `--json`). The viewer URL and raw `gist_url` are recorded in the run's `shares.json`, and the run's local pages are written again so their Share menu copies the live link and their Markdown ends with it. `cadre share <run> --remove` deletes the gist and removes the link from local pages.
+Use `--dry-run` to write the files to the run's `share/` folder and inspect their sizes and warnings (when the run could read your files via `--grounded`/`--context`, or when Markdown/`cadre.json` holds something that looks like a key or token) without uploading. Warnings are also printed on upload. The viewer URL and raw `gist_url` are recorded in the run's `shares.json`, and the run's local pages are written again so their Share menu copies the live link and their Markdown ends with it. `cadre share [<run>] --remove` deletes the gist and removes the link from local pages.
 
 To point gist links at your own hosted viewer (or set `""` to return the raw GitHub gist URL directly), configure `[share] viewer_url`:
 
@@ -91,7 +91,7 @@ With `--json`:
 - `cadre show <id> --format md|html` writes a run's page again, for a debate, one-pager or mock; `--length` sets a debate's length.
 - `cadre resume <id>` finishes an interrupted run without repeating finished turns.
 - `cadre rerun <id>` runs a debate or collab again with its question or brief, context, folder and settings. Change a debate with `--agents`, `--rounds`, `--judge`, `--length`, `--limit`, `--grounded`/`--ungrounded` or `--timeout`, and a collab with `--agents`, `--lead`, `--grounded`/`--ungrounded` or `--timeout`. Each page's run badge has a button that builds this command.
-- cadre never prompts, except `cadre share` on a terminal, which asks before it uploads (with `--json` it needs `--yes`). Agents run with their tools off in an empty directory; `--grounded` lets them read the current directory, read-only. The exceptions, and the agents with no read-only mode, are listed in [adapters.md](adapters.md).
+- cadre never prompts interactively. Agents run with their tools off in an empty directory; `--grounded` lets them read the current directory, read-only. The exceptions, and the agents with no read-only mode, are listed in [adapters.md](adapters.md).
 - A run started by cadre cannot start cadre (`CADRE_DEPTH`).
 
 ## Configuration
