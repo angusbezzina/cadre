@@ -1,4 +1,4 @@
-<p align="center"><img src="assets/cadre-mark.png" alt="Cadre" width="112"></p>
+<p align="center"><img src="assets/cadre-mark.svg" alt="Cadre" width="112"></p>
 
 <h1 align="center">Cadre</h1>
 
@@ -24,11 +24,16 @@ cadre collab mock "Settings page with a danger zone" --shell web --out .
 
 # Break a feature into tasks and apply the plan with bd (Beads)
 cadre collab epic "Offline mode for the iOS app" && cadre apply last --yes
+
+# Share the latest run as a live interactive URL (secret GitHub gist + static viewer)
+cadre share
 ```
 
 ### What a verdict looks like
 
-Each debate prints a brief in your terminal (including a compact "How the panel moved" summary) and writes a self-contained offline `debate.html` report powered by Cadre's interactive JSON viewer — featuring a Stance-Shift Strip, side-by-side Compare Agents columns, click-to-filter Agent Spotlight, light/dark themes, and scoped Summary vs Full PDF export. Share any run as a live interactive URL with `cadre share`. Below is a panel run across Claude Code (`claude`), OpenAI Codex CLI (`codex`) and Google Antigravity CLI (`agy`):
+Each debate prints a compact brief in your terminal — decision first, a **How the panel moved** table, attributed arguments, and answered vs. open counterarguments — and writes a self-contained offline `debate.html` powered by Cadre's unified JSON viewer (zero external requests, light/dark themes, **Panel movement** Stance-Shift Strip, side-by-side **Compare agents** columns, click-to-filter **Agent Spotlight**, and scoped **Summary** vs. **Full** PDF export).
+
+Run `cadre share` to upload `<slug>.md` and `cadre.json` to a secret GitHub gist and get a live interactive URL (`https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`), or use `cadre share --dry-run` to preview files and warnings first. Below is a panel run across Claude Code (`claude`), OpenAI Codex CLI (`codex`) and Google Antigravity CLI (`agy`):
 
 ```sh
 cadre debate "Should a small SaaS team run its background job queue on Postgres (SKIP LOCKED) or adopt a dedicated broker like Redis or SQS from day one?" \
@@ -39,7 +44,7 @@ cadre debate "Should a small SaaS team run its background job queue on Postgres 
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/debate-preview-dark.png">
     <source media="(prefers-color-scheme: light)" srcset="assets/debate-preview-light.png">
-    <img src="assets/debate-preview-light.png" alt="Rendered cadre debate.html report showing the decision, attributed arguments, counterarguments, and panel scores across claude, codex, and agy" width="680">
+    <img src="assets/debate-preview-light.png" alt="Rendered cadre debate.html report showing the decision, panel movement strip, Verdict/Compare agents switcher, attributed arguments, counterarguments, and panel scores across claude, codex, and agy" width="680">
   </picture>
 </p>
 
@@ -191,8 +196,8 @@ Useful flags: `--agents claude,codex,ollama:llama3.2:3b`, `--judge <agent>|panel
 
 | Recipe | Output |
 | --- | --- |
-| `onepager` | A one-pager answering a question: the answer first, rationale citing each agent's evidence, differing opinions with why each was overruled, and the next step. `--format md` or `html` (self-contained, light and dark). |
-| `mock` | One self-contained `mock.html` with tabbed screens framed in a browser, desktop window or phone (`--shell web\|desktop\|mobile`). Light and dark, no external requests. |
+| `onepager` | A one-pager answering a question: the answer first, rationale citing each agent's evidence, differing opinions with why each was overruled, and the next step. `--format md` or `html` (embedded JSON viewer with Agent Spotlight, light and dark, offline). |
+| `mock` | One self-contained `mock.html` with tabbed screens rendered inside sandboxed viewports framed in a browser, desktop window or phone (`--shell web\|desktop\|mobile`). Light and dark, no external requests. |
 | `epic` | `epic.json`, `epic.md` and `apply.sh`. `cadre apply <run>` prints the plan; `--yes` creates the epic, features, tasks and dependencies in [bd](https://github.com/gastownhall/beads) (Beads). |
 
 ### Safe by default

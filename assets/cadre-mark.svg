@@ -1,0 +1,52 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="-54 -54 108 108" width="112" height="112" role="img" aria-label="Cadre">
+<style>
+  .c-orb, .c-rad { transform-origin: 0 0; }
+  .p-ns .c-rad { animation: b-rad-ns 4.4s infinite; }
+  .p-ns .c-orb { animation: b-orb-ns 4.4s infinite; }
+  .p-ew .c-rad { animation: b-rad-ew 4.4s infinite; }
+  .p-ew .c-orb { animation: b-orb-ew 4.4s infinite; }
+  @keyframes b-rad-ns {
+    0%, 3% { transform: translateY(0px); animation-timing-function: cubic-bezier(0.32, 0, 0.2, 1); }
+    12% { transform: translateY(-12px); animation-timing-function: linear; }
+    34% { transform: translateY(-12px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+    43%, 53% { transform: translateY(0px); animation-timing-function: cubic-bezier(0.32, 0, 0.2, 1); }
+    62%, 84% { transform: translateY(1.2px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+    93%, 100% { transform: translateY(0px); }
+  }
+  @keyframes b-orb-ns {
+    0%, 10% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.45, 0.03, 0.22, 1); }
+    36%, 100% { transform: rotate(180deg); }
+  }
+  @keyframes b-rad-ew {
+    0%, 3% { transform: translateY(0px); animation-timing-function: cubic-bezier(0.32, 0, 0.2, 1); }
+    12%, 34% { transform: translateY(1.2px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+    43%, 53% { transform: translateY(0px); animation-timing-function: cubic-bezier(0.32, 0, 0.2, 1); }
+    62% { transform: translateY(-12px); animation-timing-function: linear; }
+    84% { transform: translateY(-12px); animation-timing-function: cubic-bezier(0.22, 1, 0.36, 1); }
+    93%, 100% { transform: translateY(0px); }
+  }
+  @keyframes b-orb-ew {
+    0%, 60% { transform: rotate(0deg); animation-timing-function: cubic-bezier(0.45, 0.03, 0.22, 1); }
+    86%, 100% { transform: rotate(180deg); }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    .c-orb, .c-rad { animation: none !important; }
+  }
+</style>
+<g class="table">
+  <path fill="#E5AD4C" d="M-25.7-27H25.7L18.3-19.6H-18.3ZM-25.7 27H25.7L18.3 19.6H-18.3Z"/>
+  <path fill="#6388DC" d="M-27-25.7V25.7L-19.6 18.3V-18.3ZM27-25.7V25.7L19.6 18.3V-18.3Z"/>
+  <rect x="-18.2" y="-18.2" width="36.4" height="36.4" rx=".6" fill="#F4EEE4"/>
+</g>
+<g class="rosette">
+  <path fill="#6388DC" d="M0-15.4C5.1-10.2 5.2-6.4 0-3.8-5.2-6.4-5.1-10.2 0-15.4ZM0 15.4C5.1 10.2 5.2 6.4 0 3.8-5.2 6.4-5.1 10.2 0 15.4Z"/>
+  <path fill="#E5AD4C" d="M-15.4 0C-10.2-5.1-6.4-5.2-3.8 0-6.4 5.2-10.2 5.1-15.4 0ZM15.4 0C10.2-5.1 6.4-5.2 3.8 0 6.4 5.2 10.2 5.1 15.4 0Z"/>
+  <circle class="dot" r="2.4" fill="#E5AD4C"/>
+</g>
+<g class="chairs" fill="#E17252">
+  <g class="c p-ns s0"><g class="c-orb"><g class="c-rad"><path d="M-9.8-30.6V-32.9A9.8 7.5 0 0 1 9.8-32.9V-30.6ZM-12.8-28.7V-32.4A1.8 1.8 0 0 1-11-34.2H-10.9V-28.7ZM10.9-28.7V-34.2H11A1.8 1.8 0 0 1 12.8-32.4V-28.7Z"/></g></g></g>
+  <g class="c p-ew s1" transform="rotate(90)"><g class="c-orb"><g class="c-rad"><path d="M-9.8-30.6V-32.9A9.8 7.5 0 0 1 9.8-32.9V-30.6ZM-12.8-28.7V-32.4A1.8 1.8 0 0 1-11-34.2H-10.9V-28.7ZM10.9-28.7V-34.2H11A1.8 1.8 0 0 1 12.8-32.4V-28.7Z"/></g></g></g>
+  <g class="c p-ns s2" transform="rotate(180)"><g class="c-orb"><g class="c-rad"><path d="M-9.8-30.6V-32.9A9.8 7.5 0 0 1 9.8-32.9V-30.6ZM-12.8-28.7V-32.4A1.8 1.8 0 0 1-11-34.2H-10.9V-28.7ZM10.9-28.7V-34.2H11A1.8 1.8 0 0 1 12.8-32.4V-28.7Z"/></g></g></g>
+  <g class="c p-ew s3" transform="rotate(270)"><g class="c-orb"><g class="c-rad"><path d="M-9.8-30.6V-32.9A9.8 7.5 0 0 1 9.8-32.9V-30.6ZM-12.8-28.7V-32.4A1.8 1.8 0 0 1-11-34.2H-10.9V-28.7ZM10.9-28.7V-34.2H11A1.8 1.8 0 0 1 12.8-32.4V-28.7Z"/></g></g></g>
+</g>
+</svg>
