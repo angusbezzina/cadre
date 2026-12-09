@@ -22,6 +22,8 @@ pub struct EmitOpts {
     pub participants: Vec<Who>,
     /// The run's directory, for when it started; None outside a run.
     pub run_dir: Option<PathBuf>,
+    /// Any checks that remained failing after the fix pass.
+    pub remaining_failures: Vec<String>,
 }
 
 impl EmitOpts {
@@ -48,6 +50,12 @@ impl EmitOpts {
                 })
             })
             .collect();
+        let remaining_failures: Vec<String> = result["remaining_failures"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|v| v.as_str().map(String::from))
+            .collect();
         EmitOpts {
             format,
             template,
@@ -58,7 +66,35 @@ impl EmitOpts {
             elapsed_secs: None,
             participants,
             run_dir: Some(dir.to_path_buf()),
+            remaining_failures,
         }
+    }
+
+    /// Markdown section listing unresolved check failures, or empty when all passed.
+    pub fn unresolved_checks_md(&self) -> String {
+        if self.remaining_failures.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from("\n## Unresolved check failures\n\n");
+        for f in &self.remaining_failures {
+            s.push_str(&format!("- {}\n", crate::md::inline(f)));
+        }
+        s
+    }
+
+    /// HTML warning callout listing unresolved check failures, or empty when all passed.
+    pub fn unresolved_checks_html(&self) -> String {
+        if self.remaining_failures.is_empty() {
+            return String::new();
+        }
+        let items: String = self
+            .remaining_failures
+            .iter()
+            .map(|f| format!("<li>{}</li>", crate::util::inline_html(f.trim())))
+            .collect();
+        format!(
+            "<section class=\"checks-warning\" id=\"checks-warning\" role=\"alert\"><h2>Unresolved check failures</h2><ul>{items}</ul></section>"
+        )
     }
 
     /// The run's link, once `cadre share` has made one.
@@ -281,14 +317,35 @@ pub trait Recipe: Sync {
     fn name(&self) -> &'static str;
     /// What is being made, as a noun phrase ("a spike one-pager").
     fn describe(&self) -> &'static str;
+    fn describe_for(&self, _brief: &str, _mode: Option<onepager::OnePagerMode>) -> &'static str {
+        self.describe()
+    }
     fn guidance(&self) -> &'static str;
+    fn guidance_for(&self, _brief: &str, _mode: Option<onepager::OnePagerMode>) -> &'static str {
+        self.guidance()
+    }
+    /// Extra instructions added during synthesis (e.g. preserving verbatim copy).
+    fn synthesis_rules(&self, _brief: &str, _mode: Option<onepager::OnePagerMode>) -> &'static str {
+        ""
+    }
     fn schema(&self) -> Value;
+    fn schema_for(&self, _brief: &str, _mode: Option<onepager::OnePagerMode>) -> Value {
+        self.schema()
+    }
     /// Shape check: the content deserialises into the recipe's type.
     fn validate(&self, v: &Value) -> Result<Value, String>;
     /// Rule checks cadre runs itself; each failure is one sentence.
     fn machine_checks(&self, v: &Value) -> Vec<String>;
     /// Checks the reviewing agents judge.
     fn agent_checks(&self) -> Vec<&'static str>;
+    fn agent_checks_for(
+        &self,
+        _v: &Value,
+        _brief: &str,
+        _mode: Option<onepager::OnePagerMode>,
+    ) -> Vec<&'static str> {
+        self.agent_checks()
+    }
     fn present(&self, v: &Value) -> String {
         serde_json::to_string_pretty(v).unwrap_or_default()
     }

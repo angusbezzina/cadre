@@ -74,6 +74,9 @@ value = "/structured_output"
 text = "/response"
 error = "/error"
 usage = "/usage"
+model_file_id = "/conversation_id"
+model_file = "~/.gemini/antigravity-cli/brain/{id}/.system_generated/logs/transcript.jsonl"
+model_file_pointer = "/model"
 
 [agents.gemini]
 kind = "exec"

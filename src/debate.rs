@@ -203,6 +203,8 @@ pub struct ParticipantOut {
     pub label: String,
     pub agent: String,
     pub model: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub model_reason: Option<String>,
     pub final_position: String,
     pub final_stance: Option<Stance>,
     pub degraded: bool,
@@ -248,6 +250,12 @@ pub struct Verdict {
     pub conceded: Vec<String>,
     pub scores: Vec<ScoreOut>,
     pub judge: JudgeOut,
+    #[serde(default)]
+    pub roster: Vec<String>,
+    #[serde(default)]
+    pub usable: Vec<String>,
+    #[serde(default)]
+    pub outside_roster: Vec<String>,
     pub participants: Vec<ParticipantOut>,
     pub rounds_run: u32,
     /// How much of this result the terminal and the report show.
@@ -490,6 +498,18 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
     for id in &inp.agents {
         agents.push(cfg.agent(id)?);
     }
+    let all_fake = !agents.is_empty()
+        && agents
+            .iter()
+            .all(|a| a.spec.kind == crate::agent::Kind::Fake);
+    let mut usable_statuses = crate::discover::usable_fast(cfg);
+    if all_fake {
+        usable_statuses.retain(|s| s.kind == crate::agent::Kind::Fake);
+    } else {
+        usable_statuses.retain(|s| s.kind != crate::agent::Kind::Fake);
+    }
+    let usable_names: Vec<String> = usable_statuses.iter().map(|s| s.name.clone()).collect();
+    let outside_roster = crate::discover::outside_roster(&usable_statuses, &inp.agents);
     let mut rng = Rng::new(hash_str(&store.id));
     rng.shuffle(&mut agents);
     let mut sides: Vec<Side> = labels(agents.len())
@@ -512,6 +532,9 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         .collect();
     store.emit(json!({
         "type": "run_started", "kind": "debate",
+        "roster": inp.agents,
+        "usable": usable_names,
+        "outside_roster": outside_roster,
         "agents": sides.iter().map(|s| s.p.agent.id()).collect::<Vec<_>>(),
         "judge": inp.judge, "judge_source": inp.judge_source,
     }));
@@ -951,14 +974,23 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
     }
     let participants = sides
         .iter()
-        .map(|s| ParticipantOut {
-            label: s.p.label.clone(),
-            agent: s.p.agent.id(),
-            model: s.model.clone().or_else(|| s.p.agent.known_model()),
-            final_position: s.current.position.clone(),
-            final_stance: s.stance(),
-            degraded: s.degraded,
-            failed: s.failed.clone(),
+        .map(|s| {
+            let model = s.model.clone().or_else(|| s.p.agent.known_model());
+            let model_reason = if model.is_none() {
+                Some(s.p.agent.model_unknown_reason(s.failed.is_some()))
+            } else {
+                None
+            };
+            ParticipantOut {
+                label: s.p.label.clone(),
+                agent: s.p.agent.id(),
+                model,
+                model_reason,
+                final_position: s.current.position.clone(),
+                final_stance: s.stance(),
+                degraded: s.degraded,
+                failed: s.failed.clone(),
+            }
         })
         .collect();
     let refs = |letters: &[String]| -> Vec<AgentRef> {
@@ -1003,6 +1035,9 @@ pub fn run(cfg: &Config, store: &Store, inp: &DebateInputs) -> Result<(Verdict, 
         conceded: judgement.conceded,
         scores: scores_out,
         judge: judge_out,
+        roster: inp.agents.clone(),
+        usable: usable_names,
+        outside_roster,
         participants,
         rounds_run,
         length: inp.length,

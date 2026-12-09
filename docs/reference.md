@@ -85,12 +85,12 @@ remove_command = "ssh me@host rm /srv/www/{run}.html"   # {url} and {run}
 
 With `--json`:
 
-- stdout is one JSON object. `cadre schema verdict|collab|event|share|bundle` prints its JSON Schema. stderr carries NDJSON progress events.
-- Exit codes: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 130 cancelled.
+- stdout is one JSON object. `cadre schema verdict|collab|event|share|bundle` prints its JSON Schema. stderr carries NDJSON progress events (`run_started` names `roster`, `roster_source`, `usable`, and `outside_roster`). For `collab`, stdout JSON includes the merged `content` and `content_file` (`out/content.json`) alongside `files`, `participants`, `checks`, `fixed`, and `remaining_failures`.
+- Exit codes: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 7 checks failed (artifact written; see `remaining_failures`) · 130 cancelled.
 - Each run lives in `~/.local/state/cadre/runs/<id>/` (or under `CADRE_HOME`): `run.json`, `events.ndjson`, `turns/`, `result.json` and `out/`; once shared, `share/` (`<slug>.md` and `cadre.json`) and `shares.json` (each link: `url`, `gist_url`, `owner`, `target`, `id`, `files`, `created`).
 - `cadre show <id> --format md|html` writes a run's page again, for a debate, one-pager or mock; `--length` sets a debate's length.
 - `cadre resume <id>` finishes an interrupted run without repeating finished turns.
-- `cadre rerun <id>` runs a debate or collab again with its question or brief, context, folder and settings. Change a debate with `--agents`, `--rounds`, `--judge`, `--length`, `--limit`, `--grounded`/`--ungrounded` or `--timeout`, and a collab with `--agents`, `--lead`, `--grounded`/`--ungrounded` or `--timeout`. Each page's run badge has a button that builds this command.
+- `cadre rerun <id>` runs a debate or collab again with its question or brief, context, folder and settings. Change a debate with `--agents`, `--rounds`, `--judge`, `--length`, `--limit`, `--grounded`/`--ungrounded` or `--timeout`, and a collab with `--agents`, `--lead`, `--mode`, `--substitute`, `--grounded`/`--ungrounded` or `--timeout`. Each page's run badge has a button that builds this command.
 - cadre never prompts interactively. Agents run with their tools off in an empty directory; `--grounded` lets them read the current directory, read-only. The exceptions, and the agents with no read-only mode, are listed in [adapters.md](adapters.md).
 - A run started by cadre cannot start cadre (`CADRE_DEPTH`).
 

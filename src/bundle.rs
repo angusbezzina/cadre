@@ -14,7 +14,9 @@ use crate::exit::{exit, USAGE};
 use crate::icons;
 use crate::limits::Length;
 use crate::recipes::mock::Mock;
-use crate::recipes::onepager::{Claim, Differing, OnePager, Stance as OnePagerStance};
+use crate::recipes::onepager::{
+    ArtifactSection, Claim, Differing, OnePager, PanelNote, Stance as OnePagerStance,
+};
 use crate::recipes::{self, display_name, EmitOpts, Who};
 use crate::store::{RunInputs, TurnRecord, SCHEMA_VERSION};
 use crate::util::{html_escape, long_date, truncate};
@@ -658,12 +660,32 @@ pub struct NormalizedReason {
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(rename_all = "camelCase")]
 pub struct NormalizedOnePager {
+    /// `"decision"` or `"artifact"`.
+    #[serde(default = "default_onepager_mode")]
+    pub mode: String,
     pub title: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub question: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub answer: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub reasons: Vec<NormalizedReason>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub headline: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subhead: String,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub sections: Vec<ArtifactSection>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub notes: Vec<PanelNote>,
+    #[serde(default)]
     pub differing: Vec<Differing>,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
     pub next_step: String,
+}
+
+fn default_onepager_mode() -> String {
+    "decision".into()
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -706,6 +728,8 @@ pub struct Bundle {
     pub markdown: String,
     pub participants: Vec<BundleParticipant>,
     pub icons: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub remaining_failures: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debate: Option<DebateBundle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -1137,6 +1161,7 @@ impl Bundle {
             markdown: md,
             participants,
             icons: icons_map,
+            remaining_failures: vec![],
             debate: Some(DebateBundle {
                 verdict: DebateVerdict {
                     question: v.question.clone(),
@@ -1185,53 +1210,73 @@ impl Bundle {
             })
             .collect();
 
-        let normalized = NormalizedOnePager {
-            title: p.title.trim().to_string(),
-            question: p.question.trim().to_string(),
-            answer: p.answer.trim().to_string(),
-            reasons: p
-                .reasons
-                .iter()
-                .map(|r| {
-                    let mut views = r.views();
-                    views.sort_by_key(|v| {
-                        opts.participants
-                            .iter()
-                            .position(|w| w.label == v.by.trim())
-                            .unwrap_or(usize::MAX)
-                    });
-                    NormalizedReason {
-                        point: r.point.trim().to_string(),
-                        perspectives: views
-                            .into_iter()
-                            .map(|v| {
-                                let pro = v
-                                    .claims
-                                    .iter()
-                                    .any(|c| c.stance == OnePagerStance::Supports);
-                                let con = v
-                                    .claims
-                                    .iter()
-                                    .any(|c| c.stance == OnePagerStance::Dissents);
-                                let lean = match (pro, con) {
-                                    (true, true) => "mixed",
-                                    (false, true) => "against",
-                                    _ => "for",
-                                }
-                                .to_string();
-                                NormalizedPerspective {
-                                    by: v.by,
-                                    gist: v.gist,
-                                    lean,
-                                    claims: v.claims,
-                                }
-                            })
-                            .collect(),
-                    }
-                })
-                .collect(),
-            differing: p.differing.clone(),
-            next_step: p.next_step.trim().to_string(),
+        let normalized = match p {
+            OnePager::Decision(d) => NormalizedOnePager {
+                mode: "decision".into(),
+                title: d.title.trim().to_string(),
+                question: d.question.trim().to_string(),
+                answer: d.answer.trim().to_string(),
+                reasons: d
+                    .reasons
+                    .iter()
+                    .map(|r| {
+                        let mut views = r.views();
+                        views.sort_by_key(|v| {
+                            opts.participants
+                                .iter()
+                                .position(|w| w.label == v.by.trim())
+                                .unwrap_or(usize::MAX)
+                        });
+                        NormalizedReason {
+                            point: r.point.trim().to_string(),
+                            perspectives: views
+                                .into_iter()
+                                .map(|v| {
+                                    let pro = v
+                                        .claims
+                                        .iter()
+                                        .any(|c| c.stance == OnePagerStance::Supports);
+                                    let con = v
+                                        .claims
+                                        .iter()
+                                        .any(|c| c.stance == OnePagerStance::Dissents);
+                                    let lean = match (pro, con) {
+                                        (true, true) => "mixed",
+                                        (false, true) => "against",
+                                        _ => "for",
+                                    }
+                                    .to_string();
+                                    NormalizedPerspective {
+                                        by: v.by,
+                                        gist: v.gist,
+                                        lean,
+                                        claims: v.claims,
+                                    }
+                                })
+                                .collect(),
+                        }
+                    })
+                    .collect(),
+                headline: String::new(),
+                subhead: String::new(),
+                sections: vec![],
+                notes: vec![],
+                differing: d.differing.clone(),
+                next_step: d.next_step.trim().to_string(),
+            },
+            OnePager::Artifact(a) => NormalizedOnePager {
+                mode: "artifact".into(),
+                title: a.title.trim().to_string(),
+                question: String::new(),
+                answer: String::new(),
+                reasons: vec![],
+                headline: a.headline.trim().to_string(),
+                subhead: a.subhead.trim().to_string(),
+                sections: a.sections.clone(),
+                notes: a.notes.clone(),
+                differing: a.differing.clone(),
+                next_step: String::new(),
+            },
         };
 
         let when = opts.run_dir.as_deref().and_then(crate::report::run_when);
@@ -1253,7 +1298,7 @@ impl Bundle {
             )
         };
         let brief = opts.run_dir.as_deref().and_then(read_run_brief);
-        let title = p.title.trim().to_string();
+        let title = p.title().trim().to_string();
         let md = recipes::onepager::markdown_for(p, opts);
 
         Bundle {
@@ -1272,6 +1317,7 @@ impl Bundle {
             markdown: md,
             participants,
             icons: icons_map,
+            remaining_failures: opts.remaining_failures.clone(),
             debate: None,
             onepager: Some(OnePagerBundle {
                 content: normalized,
@@ -1341,6 +1387,7 @@ impl Bundle {
             markdown: md,
             participants,
             icons: icons_map,
+            remaining_failures: opts.remaining_failures.clone(),
             debate: None,
             onepager: None,
             mock: Some(MockBundle {
@@ -1553,6 +1600,7 @@ pub fn schema() -> Value {
             "markdown": str_,
             "participants": {"type": "array", "items": participant},
             "icons": {"type": "object", "additionalProperties": str_},
+            "remainingFailures": strs,
             "debate": debate_schema,
             "onepager": {
                 "type": ["object", "null"],
@@ -1687,11 +1735,25 @@ mod tests {
                 source: "chosen with --judge".into(),
                 was_participant: false,
             },
+            roster: vec![
+                "agy".into(),
+                "claude".into(),
+                "codex".into(),
+                "ollama:qwen3".into(),
+            ],
+            usable: vec![
+                "agy".into(),
+                "claude".into(),
+                "codex".into(),
+                "ollama".into(),
+            ],
+            outside_roster: vec![],
             participants: vec![
                 ParticipantOut {
                     label: "A".into(),
                     agent: "agy".into(),
                     model: None,
+                    model_reason: None,
                     final_position: "Use SQLite with WAL.".into(),
                     final_stance: if rounds_run > 0 {
                         Some(Stance::Concede)
@@ -1705,6 +1767,7 @@ mod tests {
                     label: "B".into(),
                     agent: "claude".into(),
                     model: Some("opus".into()),
+                    model_reason: None,
                     final_position: "Use SQLite.".into(),
                     final_stance: if rounds_run > 0 {
                         Some(Stance::Hold)
@@ -1718,6 +1781,7 @@ mod tests {
                     label: "C".into(),
                     agent: "codex".into(),
                     model: Some("gpt-5".into()),
+                    model_reason: None,
                     final_position: "Use SQLite with backup cadence.".into(),
                     final_stance: if rounds_run > 0 {
                         Some(Stance::Revise)
@@ -1731,6 +1795,7 @@ mod tests {
                     label: "D".into(),
                     agent: "ollama:qwen3".into(),
                     model: Some("qwen3".into()),
+                    model_reason: None,
                     final_position: String::new(),
                     final_stance: None,
                     degraded: false,
@@ -1961,6 +2026,7 @@ mod tests {
                 lead: true,
             }],
             run_dir: None,
+            remaining_failures: vec![],
         };
         let ob = Bundle::from_onepager(&p, &opts, true);
         let reasons = &ob.onepager.unwrap().content.reasons;

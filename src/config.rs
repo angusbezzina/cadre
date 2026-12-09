@@ -288,7 +288,6 @@ mod tests {
         let presets: FileConfig = toml::from_str(PRESETS).unwrap();
         let adapters = include_str!("../docs/adapters.md");
         let presets_doc = include_str!("../docs/presets.md");
-        let readme = include_str!("../README.md");
         assert!(presets.agents.len() >= 10);
         for (name, t) in presets.agents {
             let spec: AgentSpec = toml::Value::Table(t)
@@ -307,11 +306,10 @@ mod tests {
                 presets_doc.contains(&tick),
                 "{name} is missing from docs/presets.md"
             );
-            assert!(readme.contains(&tick), "{name} is missing from the README");
             if let Some(var) = &spec.api_key_env {
                 assert!(
-                    readme.contains(var.as_str()),
-                    "the README does not name {var}"
+                    presets_doc.contains(var.as_str()),
+                    "docs/presets.md does not name {var}"
                 );
             }
             match spec.kind {

@@ -842,6 +842,128 @@ table.scores { width: 100%; border-collapse: collapse; font: var(--size-small)/1
 }
 .notes .dropped { color: var(--ink); }
 
+/* Unresolved check failures warning banner */
+.checks-warning {
+  margin-bottom: 1.5rem;
+  padding: 0.95rem 1.15rem;
+  border: 1px solid color-mix(in oklab, var(--open) 55%, transparent);
+  border-left: 4px solid var(--open);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--open) 10%, var(--sheet));
+  font: var(--size-small)/1.5 var(--font-ui);
+}
+.checks-warning h2 {
+  font: 700 var(--size-small)/1.35 var(--font-display);
+  color: var(--open);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-bottom: 0.45rem;
+}
+.checks-warning ul {
+  list-style: disc;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.35rem;
+  color: var(--ink);
+}
+
+/* Artifact one-pager layout (finished copy first, panel notes secondary) */
+.artifact-doc {
+  max-width: var(--measure);
+  margin-inline: auto;
+  padding-block: 0.5rem 2.25rem;
+}
+.artifact-headline {
+  font: 750 clamp(1.75rem, 3.2vw, 2.35rem)/1.18 var(--font-text);
+  letter-spacing: -0.015em;
+  color: var(--ink);
+  margin-bottom: 0.85rem;
+  text-wrap: balance;
+}
+.artifact-subhead {
+  font: 400 clamp(1.08rem, 1.8vw, 1.22rem)/1.55 var(--font-text);
+  color: var(--ink-soft);
+  margin-bottom: 2rem;
+}
+.artifact-subhead p + p { margin-top: 0.75rem; }
+.artifact-section {
+  padding-top: 1.65rem;
+  border-top: 1px solid var(--rule);
+  margin-top: 1.65rem;
+}
+.artifact-section:first-of-type {
+  margin-top: 0;
+}
+.artifact-section h2 {
+  font: 700 1.28rem/1.3 var(--font-text);
+  color: var(--ink);
+  margin-bottom: 0.75rem;
+  text-wrap: pretty;
+}
+.artifact-section h3 {
+  font: 650 1.05rem/1.35 var(--font-display);
+  color: var(--ink);
+  margin: 1rem 0 0.45rem;
+}
+.artifact-section p {
+  font: 400 1.02rem/1.68 var(--font-text);
+  color: var(--ink);
+}
+.artifact-section p + p,
+.artifact-section p + ul,
+.artifact-section ul + p,
+.artifact-section p + ol,
+.artifact-section ol + p,
+.artifact-section p + blockquote,
+.artifact-section blockquote + p { margin-top: 0.85rem; }
+.artifact-section ul { list-style: disc; padding-left: 1.35rem; display: grid; gap: 0.4rem; }
+.artifact-section ol { list-style: decimal; padding-left: 1.35rem; display: grid; gap: 0.4rem; }
+.artifact-section blockquote {
+  padding-left: 1rem;
+  border-left: 3px solid var(--rule);
+  color: var(--ink-soft);
+  font-style: italic;
+}
+.panel-notes {
+  max-width: var(--measure);
+  margin: 2rem auto 0;
+  padding: 0.9rem 1.1rem;
+  border: 1px solid var(--rule);
+  border-radius: 10px;
+  background: color-mix(in oklab, var(--ink) 3%, var(--sheet));
+  font: var(--size-small)/1.55 var(--font-ui);
+}
+.panel-notes > summary {
+  cursor: pointer;
+  font: 650 var(--size-small)/1.4 var(--font-display);
+  color: var(--ink-soft);
+  list-style: none;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.panel-notes > summary::-webkit-details-marker { display: none; }
+.panel-notes[open] > summary {
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.6rem;
+  border-bottom: 1px solid var(--rule);
+  color: var(--ink);
+}
+.panel-notes-list {
+  list-style: disc;
+  padding-left: 1.25rem;
+  display: grid;
+  gap: 0.5rem;
+  margin-bottom: 1rem;
+}
+.panel-notes h3 {
+  font: 650 var(--size-small)/1.35 var(--font-display);
+  color: var(--ink-soft);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin: 1rem 0 0.55rem;
+}
+
 /* Transcript turns */
 .transcript-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.85rem; font-family: var(--font-ui); }
 .transcript-disclosure { border: 1px solid color-mix(in oklab, var(--ink) 14%, var(--sheet)); border-radius: 10px; padding: 0.85rem 1rem; background: color-mix(in oklab, var(--ink) 3%, var(--sheet)); }
@@ -2742,6 +2864,132 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
 
   // ---------- One-Pager Renderer ----------
 
+  function renderRemainingFailures(bundle) {
+    var fails = bundle.remainingFailures || [];
+    if (!fails.length) return null;
+    return el("section", { className: "checks-warning", id: "checks-warning", role: "alert" }, [
+      el("h2", { text: "Unresolved check failures (" + fails.length + ")" }),
+      el("ul", null, fails.map(function (f) {
+        return el("li", null, renderInline(f));
+      }))
+    ]);
+  }
+
+  function renderBodyBlocks(text) {
+    var frag = document.createDocumentFragment();
+    var norm = String(text || "").replace(/\r\n/g, "\n").trim();
+    if (!norm) return frag;
+    norm.split(/\n\s*\n/).forEach(function (raw) {
+      var lines = raw.split("\n").map(function (l) { return l.trim(); }).filter(Boolean);
+      if (!lines.length) return;
+      if (lines.every(function (l) { return /^[-*]\s+/.test(l); })) {
+        frag.appendChild(el("ul", null, lines.map(function (l) {
+          return el("li", null, renderInline(l.replace(/^[-*]\s+/, "")));
+        })));
+      } else if (lines.every(function (l) { return /^\d+[.)]\s+/.test(l); })) {
+        frag.appendChild(el("ol", null, lines.map(function (l) {
+          return el("li", null, renderInline(l.replace(/^\d+[.)]\s+/, "")));
+        })));
+      } else if (lines.every(function (l) { return /^>\s?/.test(l); })) {
+        var bqP = el("p");
+        lines.forEach(function (l, i) {
+          if (i > 0) bqP.appendChild(el("br"));
+          bqP.appendChild(renderInline(l.replace(/^>\s?/, "")));
+        });
+        frag.appendChild(el("blockquote", null, bqP));
+      } else if (lines.length === 1 && /^#+\s+/.test(lines[0])) {
+        frag.appendChild(el("h3", null, renderInline(lines[0].replace(/^#+\s+/, ""))));
+      } else {
+        var p = el("p");
+        lines.forEach(function (l, i) {
+          if (i > 0) p.appendChild(el("br"));
+          p.appendChild(renderInline(l));
+        });
+        frag.appendChild(p);
+      }
+    });
+    return frag;
+  }
+
+  function renderArtifactOnePager(board, bundle, op, c) {
+    var warn = renderRemainingFailures(bundle);
+    if (warn) board.appendChild(warn);
+
+    var doc = el("article", { className: "artifact-doc", id: "artifact" });
+    if (c.headline && c.headline.trim()) {
+      doc.appendChild(el("h1", { className: "artifact-headline" }, renderInline(c.headline)));
+    }
+    if (c.subhead && c.subhead.trim()) {
+      doc.appendChild(el("div", { className: "artifact-subhead" }, renderBodyBlocks(c.subhead)));
+    }
+    (c.sections || []).forEach(function (sec) {
+      var kids = [];
+      if (sec.heading && sec.heading.trim()) {
+        kids.push(el("h2", null, renderInline(sec.heading)));
+      }
+      kids.push(renderBodyBlocks(sec.body));
+      doc.appendChild(el("section", { className: "artifact-section" }, kids));
+    });
+    board.appendChild(doc);
+
+    var notes = c.notes || [];
+    var diff = c.differing || [];
+    var hasBrief = op.brief && op.brief.trim();
+    if (notes.length || diff.length || hasBrief) {
+      var metaCount = notes.length + diff.length;
+      var summaryText = metaCount > 0
+        ? ("Panel notes & reasoning (" + metaCount + ")")
+        : "Brief & panel details";
+      var details = el("details", { className: "panel-notes", id: "panel-notes" }, [
+        el("summary", null, [
+          el("span", { text: summaryText }),
+          safeSvgNode(CHEVRON_SVG)
+        ])
+      ]);
+      if (notes.length) {
+        details.appendChild(el("h3", { text: "Editorial notes" }));
+        details.appendChild(el("ul", { className: "panel-notes-list" }, notes.map(function (n) {
+          var by = (n.by || []).map(function (l) {
+            var p = participantByLabel(bundle, l);
+            return p ? p.displayName : ("participant " + l);
+          });
+          var kids = [el("strong", null, renderInline(n.topic))];
+          if (by.length) kids.push(document.createTextNode(" (" + by.join(", ") + ")"));
+          kids.push(document.createTextNode(": "));
+          kids.push(renderInline(n.decision));
+          return el("li", null, kids);
+        })));
+      }
+      if (diff.length) {
+        details.appendChild(el("h3", { text: "Differing opinions" }));
+        var vUl = el("ul", { className: "views" });
+        diff.forEach(function (d) {
+          var lbl = d.outcome === "overruled" ? "Overruled" : (d.outcome === "partly" ? "Partly adopted" : "Left open");
+          var faces = renderFaces(bundle, d.by || [], "Held by");
+          vUl.appendChild(el("li", { className: "view " + d.outcome + " spot-item", dataset: { spotAgents: (d.by || []).join(",") } }, [
+            el("p", { className: "view-head" }, el("span", { className: "outcome-pill", text: lbl })),
+            el("p", { className: "view-text" }, renderInline(d.view)),
+            el("p", { className: "view-why" }, renderInline(d.why)),
+            faces
+          ]));
+        });
+        details.appendChild(vUl);
+      }
+      if (hasBrief) {
+        details.appendChild(el("h3", { text: "Brief" }));
+        var briefP = el("p", { className: "question" });
+        op.brief.trim().split("\n").forEach(function (line, idx) {
+          if (idx > 0) briefP.appendChild(document.createTextNode("\n"));
+          var m = /^\s*#+\s*(.*)$/.exec(line);
+          if (m) briefP.appendChild(el("strong", null, renderInline(m[1])));
+          else briefP.appendChild(renderInline(line));
+        });
+        details.appendChild(briefP);
+      }
+      board.appendChild(details);
+    }
+  }
+
   function renderOnePager(app, bundle) {
     document.body.dataset.kind = "onepager";
     var op = bundle.onepager;
@@ -2750,6 +2998,18 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
     app.appendChild(head.header);
 
     var board = el("main", { className: "board" });
+
+    var isArtifact = c.mode === "artifact" || (Array.isArray(c.sections) && c.sections.length > 0 && !(Array.isArray(c.reasons) && c.reasons.length > 0));
+    if (isArtifact) {
+      renderArtifactOnePager(board, bundle, op, c);
+      app.appendChild(board);
+      head.dialogs.forEach(function (d) { app.appendChild(d); });
+      applySpotlightDom();
+      return;
+    }
+
+    var warn = renderRemainingFailures(bundle);
+    if (warn) board.appendChild(warn);
 
     // Question + full brief
     var qSec = el("section", { id: "question" }, [
@@ -2949,6 +3209,10 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
 
     var head = makeHeader(bundle, false);
     app.appendChild(head.header);
+    var mockWarn = renderRemainingFailures(bundle);
+    if (mockWarn) {
+      app.appendChild(el("div", { className: "mock-board" }, mockWarn));
+    }
 
     var tabsRow = el("div", { className: "tabs-row", role: "tablist", "aria-label": "Screens" });
     var addressSpan = el("span", { className: "address" });
