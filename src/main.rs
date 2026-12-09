@@ -253,6 +253,12 @@ struct RerunArgs {
     /// Collab only: the agent that synthesises the drafts (one of the agents)
     #[arg(long)]
     lead: Option<String>,
+    /// Collab onepager only: auto (default), decision (memo) or artifact (finished copy)
+    #[arg(long)]
+    mode: Option<recipes::onepager::OnePagerMode>,
+    /// Collab only: allow substituting another usable agent outside the roster when a draft fails
+    #[arg(long)]
+    substitute: bool,
     /// Debate only: rebuttal rounds after the openings
     #[arg(long)]
     rounds: Option<u32>,
@@ -290,6 +296,12 @@ struct CollabArgs {
     /// One-pager format
     #[arg(long)]
     format: Option<Format>,
+    /// One-pager mode: auto (default), decision (decision memo) or artifact (finished copy)
+    #[arg(long)]
+    mode: Option<recipes::onepager::OnePagerMode>,
+    /// Allow substituting another usable agent outside the roster when a draft fails
+    #[arg(long)]
+    substitute: bool,
     /// Render into your own HTML template (onepager or mock)
     #[arg(long)]
     template: Option<PathBuf>,
@@ -583,6 +595,9 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
     if a.shell.is_some() && recipe.name() != "mock" {
         return Err(exit(USAGE, "--shell applies to `collab mock`"));
     }
+    if a.mode.is_some() && recipe.name() != "onepager" {
+        return Err(exit(USAGE, "--mode applies to `collab onepager`"));
+    }
     let format = if template.is_some() {
         Format::Html
     } else {
@@ -597,7 +612,7 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
         };
         brief.push_str(&format!("\n\nMock it as {what}: set shell to {name}."));
     }
-    let (roster, _) = resolve_roster(&cfg, &a.common.agents)?;
+    let (roster, roster_source) = resolve_roster(&cfg, &a.common.agents)?;
     let lead = a
         .lead
         .or(cfg.lead.clone())
@@ -617,6 +632,9 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
         out: a
             .out
             .map(|o| std::env::current_dir().map(|c| c.join(&o)).unwrap_or(o)),
+        mode: a.mode,
+        substitute: a.substitute,
+        roster_source: Some(roster_source.into()),
     };
     let store = Store::create(&RunInputs::Collab(inputs.clone()), json)?;
     finish_collab(&cfg, &store, &inputs, json)
@@ -688,10 +706,10 @@ fn cmd_rerun(a: RerunArgs, json: bool) -> Result<i32> {
         RunInputs::Debate(d) => d,
         RunInputs::Collab(c) => return rerun_collab(&cfg, a, c, &run, json),
     };
-    if a.lead.is_some() {
+    if a.lead.is_some() || a.mode.is_some() || a.substitute {
         return Err(exit(
             USAGE,
-            "--lead applies to collab runs; a debate has a judge",
+            "--lead, --mode and --substitute apply to collab runs; a debate has a judge",
         ));
     }
     if !a.agents.is_empty() {
@@ -753,7 +771,18 @@ fn rerun_collab(
         ));
     }
     if !a.agents.is_empty() {
-        inputs.agents = resolve_roster(cfg, &a.agents)?.0;
+        let (r, src) = resolve_roster(cfg, &a.agents)?;
+        inputs.agents = r;
+        inputs.roster_source = Some(src.into());
+    }
+    if let Some(m) = a.mode {
+        if inputs.recipe != "onepager" {
+            return Err(exit(USAGE, "--mode applies to `collab onepager`"));
+        }
+        inputs.mode = Some(m);
+    }
+    if a.substitute {
+        inputs.substitute = true;
     }
     match a.lead {
         Some(l) if !inputs.agents.contains(&l) => {
@@ -1174,7 +1203,34 @@ fn cmd_doctor(all: bool, json: bool) -> Result<i32> {
         .roster
         .clone()
         .unwrap_or_else(|| discover::auto_roster_from(&cfg, &st));
-    let v = json!({"schemaVersion": store::SCHEMA_VERSION, "usable": st.iter().filter(|s| s.usable).map(|s| &s.name).collect::<Vec<_>>(), "problems": problems, "roster": roster});
+    let roster_source = if cfg.roster.is_some() {
+        "config"
+    } else {
+        "detected"
+    };
+    let usable_agents: Vec<Value> = st
+        .iter()
+        .filter(|s| s.usable)
+        .map(|s| {
+            let reason = discover::roster_exclusion_reason(&cfg, s, &roster);
+            json!({
+                "name": s.name,
+                "in_roster": reason.is_none(),
+                "verified_preset": s.verified_preset,
+                "reason": reason,
+            })
+        })
+        .collect();
+    let outside = discover::outside_roster(&st, &roster);
+    let v = json!({
+        "schemaVersion": store::SCHEMA_VERSION,
+        "usable": st.iter().filter(|s| s.usable).map(|s| &s.name).collect::<Vec<_>>(),
+        "usable_agents": usable_agents,
+        "problems": problems,
+        "roster": roster,
+        "roster_source": roster_source,
+        "outside_roster": outside,
+    });
     print(&v, json, || {
         let usable: Vec<&str> = st
             .iter()
@@ -1182,7 +1238,8 @@ fn cmd_doctor(all: bool, json: bool) -> Result<i32> {
             .map(|s| s.name.as_str())
             .collect();
         println!(
-            "Usable: {}",
+            "Usable ({}): {}",
+            usable.len(),
             if usable.is_empty() {
                 "none".into()
             } else {
@@ -1224,7 +1281,17 @@ fn cmd_doctor(all: bool, json: bool) -> Result<i32> {
         if roster.len() < 2 {
             println!("\nYou need at least two usable agents to run cadre.");
         } else {
-            println!("\nRoster: {}", roster.join(", "));
+            println!(
+                "\nRoster ({}, {roster_source}): {}",
+                roster.len(),
+                roster.join(", ")
+            );
+            if !outside.is_empty() {
+                println!(
+                    "Outside roster (usable): {} (add with --agents or `cadre agents use`)",
+                    outside.join(", ")
+                );
+            }
         }
     });
     Ok(if roster.len() < 2 { NO_AGENTS } else { 0 })
@@ -1350,16 +1417,22 @@ fn output_schema(name: SchemaName) -> Value {
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "cadre collaboration result",
             "type": "object",
-            "required": ["schemaVersion", "run", "kind", "recipe", "lead", "files", "checks", "remaining_failures"],
+            "required": ["schemaVersion", "run", "kind", "recipe", "roster", "usable", "outside_roster", "lead", "participants", "files", "content", "content_file", "checks", "fixed", "remaining_failures"],
             "properties": {
                 "schemaVersion": {"const": store::SCHEMA_VERSION},
                 "run": str_, "kind": {"const": "collab"}, "recipe": {"enum": ["onepager", "mock", "epic"]}, "brief": str_,
+                "roster": strs, "roster_source": str_, "usable": strs, "outside_roster": strs,
                 "lead": agent_ref,
-                "participants": {"type": "array", "items": {"type": "object", "properties": {"label": str_, "agent": str_, "model": nullable, "draft": str_}}},
+                "participants": {"type": "array", "items": {"type": "object", "properties": {
+                    "label": str_, "agent": str_, "model": nullable, "model_reason": nullable,
+                    "draft": str_, "draft_file": nullable, "retried": {"type": "boolean"}, "substituted_for": nullable
+                }}},
                 "files": strs,
+                "content": any,
+                "content_file": str_,
                 "provenance": {"type": "array", "items": {"type": "object", "properties": {"element": str_, "from": strs}}},
                 "checks": {"type": "array", "items": {"type": "object", "properties": {"check": str_, "by": str_, "failed_by": strs, "reasons": strs}}},
-                "fixed": {"type": "boolean"}, "remaining_failures": strs, "run_dir": str_
+                "fixed": {"type": "boolean"}, "fix_attempted": {"type": "boolean"}, "remaining_failures": strs, "run_dir": str_
             }
         }),
         SchemaName::Event => json!({
@@ -1371,9 +1444,10 @@ fn output_schema(name: SchemaName) -> Value {
                 "schemaVersion": {"const": store::SCHEMA_VERSION}, "run": str_, "ts": str_,
                 "type": {"enum": ["run_started", "phase_started", "turn_started", "turn_finished", "turn_failed", "phase_finished", "note", "run_finished"]},
                 "phase": str_, "agent": str_, "label": str_, "agents": strs,
+                "roster": strs, "roster_source": str_, "usable": strs, "outside_roster": strs,
                 "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"}, "trimmed": {"type": "boolean"},
                 "class": {"enum": ["not_installed", "not_signed_in", "rate_limited", "timeout", "bad_output", "cancelled", "failed"]},
-                "message": str_, "model": nullable, "outcome": any, "winner": any
+                "message": str_, "model": nullable, "outcome": any, "winner": any, "fixed": {"type": "boolean"}, "remaining_failures": {"type": "integer"}
             }
         }),
         SchemaName::Share => json!({

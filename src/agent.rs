@@ -85,6 +85,12 @@ pub struct OutputSpec {
     pub error: Option<String>,
     /// JSON pointer to the model name (a string, or an object keyed by model).
     pub model: Option<String>,
+    /// JSON pointer to a session/conversation id in the reply, used to expand `{id}` in `model_file`.
+    pub model_file_id: Option<String>,
+    /// Path template (may start with `~/` and hold `{id}`) to a JSON or JSONL file naming the model.
+    pub model_file: Option<String>,
+    /// JSON pointer within `model_file` (or within each JSONL line) to the model name (default `/model`).
+    pub model_file_pointer: Option<String>,
     pub usage: Option<String>,
     pub event_type: Option<String>,
     /// The field `event_type` and `error_event_type` are matched against (default `type`).
@@ -427,6 +433,30 @@ impl Agent {
         self.model.clone().or_else(|| detect_model(&self.spec))
     }
 
+    /// Plain-language explanation when `model` is still unknown for a participant.
+    pub fn model_unknown_reason(&self, failed: bool) -> String {
+        if failed {
+            if self.spec.model_detect.is_some() {
+                return "turn failed before replying; no default model set in agent settings"
+                    .into();
+            }
+            return "turn failed before replying; no model configured".into();
+        }
+        if let Some(d) = &self.spec.model_detect {
+            if let Some(file) = d.toml_file.as_deref().or(d.json_file.as_deref()) {
+                let path = expand_home(file);
+                if !path.exists() {
+                    return format!("agent output did not report its model; {file} was not found");
+                }
+                return format!(
+                    "agent output did not report its model; `{}` is not set in {file}",
+                    d.key
+                );
+            }
+        }
+        "agent output did not report which model answered".into()
+    }
+
     /// The same agent and model as `other`, treating an unnamed model as a match.
     pub fn same_as(&self, other: &Agent) -> bool {
         self.name == other.name
@@ -577,10 +607,42 @@ fn truthy(v: &Value) -> bool {
 
 fn model_at(v: &Value, pointer: &str) -> Option<String> {
     match v.pointer(pointer)? {
-        Value::String(s) => Some(s.clone()),
+        Value::String(s) if !s.trim().is_empty() => Some(s.trim().to_string()),
         Value::Object(m) => m.keys().next().cloned(),
         _ => None,
     }
+}
+
+/// Reads the model that answered a turn from a companion JSON or JSONL file
+/// (such as agy's per-conversation transcript) when the CLI's own stdout omits it.
+fn model_from_file(o: &OutputSpec, v: &Value) -> Option<String> {
+    let template = o.model_file.as_deref()?;
+    let path_str = if template.contains("{id}") {
+        let id_ptr = o.model_file_id.as_deref()?;
+        let id = v.pointer(id_ptr)?.as_str()?.trim();
+        if id.is_empty() || id.contains("..") || id.contains('/') || id.contains('\\') {
+            return None;
+        }
+        template.replace("{id}", id)
+    } else {
+        template.to_string()
+    };
+    let text = std::fs::read_to_string(expand_home(&path_str)).ok()?;
+    let ptr = o.model_file_pointer.as_deref().unwrap_or("/model");
+    if let Ok(doc) = serde_json::from_str::<Value>(&text) {
+        if let Some(m) = model_at(&doc, ptr) {
+            return Some(m);
+        }
+    }
+    for line in text.lines().rev() {
+        let Ok(item) = serde_json::from_str::<Value>(line.trim()) else {
+            continue;
+        };
+        if let Some(m) = model_at(&item, ptr) {
+            return Some(m);
+        }
+    }
+    None
 }
 
 fn failure_message(stdout: &str, stderr: &str) -> String {
@@ -915,7 +977,11 @@ fn parse_output(
                 .and_then(|p| v.pointer(p))
                 .filter(|x| !x.is_null())
                 .cloned();
-            reply.model = o.model.as_ref().and_then(|p| model_at(&v, p));
+            reply.model = o
+                .model
+                .as_ref()
+                .and_then(|p| model_at(&v, p))
+                .or_else(|| model_from_file(o, &v));
             reply.usage = o.usage.as_ref().and_then(|p| v.pointer(p)).cloned();
         }
         OutFormat::Ndjson => {
@@ -1372,5 +1438,40 @@ mod tests {
             ["gemini-x"]
         );
         assert!(ids(json!({"error": "x"})).is_empty());
+    }
+
+    #[test]
+    fn model_is_read_from_a_companion_transcript_file() {
+        let dir = std::env::temp_dir().join(format!("cadre-modelfile-{}", std::process::id()));
+        let conv = dir.join("conv-123");
+        std::fs::create_dir_all(&conv).unwrap();
+        let transcript = conv.join("transcript.jsonl");
+        std::fs::write(
+            &transcript,
+            "{\"step_index\":0,\"type\":\"USER_INPUT\"}\n{\"step_index\":1,\"type\":\"PLANNER_RESPONSE\",\"model\":\"gemini-4-neon-high\"}\n",
+        )
+        .unwrap();
+        let spec: AgentSpec = toml::from_str(&format!(
+            "kind = \"exec\"\ncommand = \"agy\"\n[output]\nformat = \"json\"\ntext = \"/response\"\nmodel_file_id = \"/conversation_id\"\nmodel_file = {:?}\nmodel_file_pointer = \"/model\"\n",
+            dir.join("{id}").join("transcript.jsonl")
+        ))
+        .unwrap();
+        let stdout = r#"{"conversation_id":"conv-123","response":"ok"}"#;
+        let reply = parse_output(&spec, stdout, None, false).unwrap();
+        assert_eq!(reply.model.as_deref(), Some("gemini-4-neon-high"));
+
+        // Path traversal in conversation_id is ignored safely.
+        let bad = r#"{"conversation_id":"../conv-123","response":"ok"}"#;
+        let reply_bad = parse_output(&spec, bad, None, false).unwrap();
+        assert_eq!(reply_bad.model, None);
+
+        let agent = Agent {
+            name: "agy".into(),
+            model: None,
+            spec,
+        };
+        assert!(!agent.model_unknown_reason(false).is_empty());
+        assert!(agent.model_unknown_reason(true).contains("failed"));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

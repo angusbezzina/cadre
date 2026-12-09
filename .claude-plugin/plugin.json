@@ -1,7 +1,7 @@
 {
   "name": "cadre",
   "description": "Have the other AI agents on your machine debate a question and return a decision with its arguments and counterarguments, or collaborate on a one-pager, mock or epic. Needs the cadre binary (see the README).",
-  "version": "0.6.1",
+  "version": "0.7.0",
   "author": {
     "name": "angusbezzina",
     "url": "https://github.com/angusbezzina"

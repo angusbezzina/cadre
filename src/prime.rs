@@ -12,15 +12,22 @@ agent and model, and the scores:
   cadre debate - --agents claude,codex,ollama:glm-4.7-flash --rounds 2 --json < question.md
 Collaborate on an artifact (onepager | mock | epic):
   cadre collab onepager \"Spike: move auth to passkeys\" --format html --out . --json
+  cadre collab onepager - --mode artifact --format md --out . --json < brief.md
   cadre collab mock \"Settings screen with a danger zone\" --shell web|desktop|mobile --out . --json
   cadre collab epic \"Offline mode for the iOS app\" --json && cadre apply last --yes
 Options: --agents a,b (default: configured roster) · --judge <agent>|panel · --grounded (agents may
 read the current directory, read-only) · --context FILE (repeatable) · --timeout SECS per turn ·
+--mode auto|decision|artifact (onepager: auto detects finished copy vs decision memo) ·
+--substitute (collab: fill in another usable agent outside the roster when a draft fails) ·
 --template FILE (your own HTML for onepager or mock; `cadre templates export DIR` writes the built-ins).
 
 Contract (with --json):
   stdout: one JSON object (cadre schema verdict|collab|event|share|bundle); stderr: NDJSON progress events.
-  exit: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 130 cancelled.
+  collab stdout JSON includes `content` (the merged artifact) and `content_file` (`out/content.json`),
+  plus `files` (rendered page paths), `roster`, `usable`, `outside_roster`, `participants`, `checks`,
+  `fixed`, and `remaining_failures`. The first stderr event (`run_started`) names `roster`, `usable`,
+  and `outside_roster`. `cadre doctor --json` marks which usable agents are in `roster` via `usable_agents`.
+  exit: 0 ok · 2 usage · 3 no usable agents · 4 quorum lost · 5 tie · 6 timeout · 7 checks failed (artifact written) · 130 cancelled.
   runs: ~/.local/state/cadre/runs/<id>/ (events.ndjson, turns/, result.json, out/).
   `cadre show <id|last> [--length full] [--format md|html]` re-prints a result and writes its page
   again, with no new calls (`--format md`: debate.md, onepager.md or mock.md);

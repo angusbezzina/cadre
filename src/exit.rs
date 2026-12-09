@@ -6,6 +6,7 @@ pub const NO_AGENTS: i32 = 3;
 pub const QUORUM: i32 = 4;
 pub const TIE: i32 = 5;
 pub const TIMEOUT: i32 = 6;
+pub const CHECKS_FAILED: i32 = 7;
 pub const CANCELLED: i32 = 130;
 
 #[derive(Debug)]

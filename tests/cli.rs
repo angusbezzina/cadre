@@ -94,7 +94,7 @@ fn debate_names_the_winner_and_its_model() {
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 6));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 7));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
@@ -1519,4 +1519,350 @@ fn share_viewer_url_config_and_bundle_schema() {
     let schema: Value = serde_json::from_slice(&o.stdout).unwrap();
     assert_eq!(schema["properties"]["bundleVersion"]["const"], 1);
     assert!(schema["properties"]["debate"]["properties"]["movement"].is_object());
+}
+
+fn artifact_onepager(subhead: &str) -> Value {
+    json!({
+        "title": "Product Landing Page",
+        "headline": "Keep what's yours, yours.",
+        "subhead": subhead,
+        "sections": [
+            {
+                "heading": "You handed it over because it was easy.",
+                "body": "Your family photos and tax returns sit on rented servers.\n\n[Name] keeps them on your own Mac and iPhone."
+            },
+            {
+                "heading": "Buy it once. Stop renting.",
+                "body": "Mac app: **$99 once** for the first 300 buyers.\n\n- iPhone and iPad app free.\n- 14-day free trial, no credit card."
+            }
+        ],
+        "notes": [
+            {"topic": "Headline choice", "decision": "Four words a reader can repeat to a friend.", "by": ["A", "C"]}
+        ],
+        "differing": [
+            {"by": ["B"], "view": "Put disk speed in the main flow.", "outcome": "overruled", "why": "Kept technical proof at the end."}
+        ]
+    })
+}
+
+#[test]
+fn artifact_onepager_returns_finished_copy_catches_paraphrase_and_includes_content() {
+    let env = Env::new("artifact-onepager");
+    let paraphrased =
+        artifact_onepager("Subhead in C's draft, paraphrased: your files stay private.");
+    let verbatim = artifact_onepager("Family photos, tax returns, and private journals on your own Mac and iPhone, with private AI, for $99 once.");
+    let mut cfg = collab_config(&env, paraphrased, Some(verbatim.clone()));
+    // Add an extra usable fake agent outside the roster to verify roster/usable reporting.
+    let extra_fx = env.fixture("c4", json!({"draft": verbatim}));
+    cfg.push_str(&fake("c4", &extra_fx));
+    env.config(&cfg);
+
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Write a one-page landing page (marketing one-pager). Do not write a strategy memo about the page; write the page.",
+        "--agents",
+        "c1,c2,c3",
+        "--out",
+        "page",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let ev = events(&o);
+    let started = ev.iter().find(|e| e["type"] == "run_started").unwrap();
+    assert_eq!(started["roster"], json!(["c1", "c2", "c3"]));
+    assert_eq!(started["roster_source"], "--agents");
+    assert!(started["usable"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "c4"));
+    assert_eq!(started["outside_roster"], json!(["c4"]));
+
+    let v = stdout_json(&o);
+    assert_eq!(
+        v["fixed"], true,
+        "paraphrase machine check should be caught and fixed"
+    );
+    assert_eq!(v["fix_attempted"], true);
+    assert!(v["remaining_failures"].as_array().unwrap().is_empty());
+    assert_eq!(v["roster"], json!(["c1", "c2", "c3"]));
+    assert_eq!(v["outside_roster"], json!(["c4"]));
+    assert_eq!(v["content"]["headline"], "Keep what's yours, yours.");
+    assert!(v["content_file"]
+        .as_str()
+        .unwrap()
+        .ends_with("out/content.json"));
+    assert!(v["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|p| p["draft_file"].as_str().unwrap().contains("turns/draft-")));
+
+    let md = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
+    assert!(md.starts_with("# Keep what's yours, yours.\n"), "{md}");
+    assert!(md.contains("Family photos, tax returns, and private journals"));
+    assert!(!md.contains("paraphrased"));
+    assert!(!md.contains("## Next step"));
+    assert!(!md.contains("**Question:**"));
+    assert!(md.find("## Buy it once. Stop renting.").unwrap() < md.find("## Panel notes").unwrap());
+
+    let o = env.cadre(&[
+        "--json", "show", "last", "--format", "html", "--out", "html",
+    ]);
+    assert_eq!(o.status.code(), Some(0));
+    let html = std::fs::read_to_string(env.dir.join("work/html/onepager.html")).unwrap();
+    let bundle = extract_bundle(&html);
+    assert_eq!(bundle["onepager"]["content"]["mode"], "artifact");
+    assert_eq!(
+        bundle["onepager"]["content"]["sections"]
+            .as_array()
+            .unwrap()
+            .len(),
+        2
+    );
+}
+
+#[test]
+fn remaining_check_failures_report_fixed_false_exit_7_and_warn_on_page() {
+    let env = Env::new("checks-fail");
+    let content = onepager();
+    let mut cfg = String::new();
+    for name in ["c1", "c2", "c3"] {
+        let fx = json!({
+            "draft": content.clone(),
+            "critique": {"reviews": [{"draft": "A", "keep": ["k"], "change": [], "missing": []}, {"draft": "B", "keep": [], "change": ["c"], "missing": []}, {"draft": "C", "keep": [], "change": [], "missing": ["m"]}]},
+            "synthesis": {"content": content.clone(), "provenance": [{"element": "summary", "from": ["A"]}]},
+            "fix": {"content": content.clone(), "provenance": [{"element": "summary", "from": ["A"]}]},
+            "check": {"checks": [{"check": "1", "pass": false, "reason": "bold clause missing a number"}]}
+        });
+        let path = env.fixture(name, fx);
+        cfg.push_str(&fake(name, &path));
+    }
+    env.config(&cfg);
+
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+        "--format",
+        "html",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(7),
+        "remaining failures must exit 7, stderr: {}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(
+        v["fixed"], false,
+        "fixed must be false when checks remain failing"
+    );
+    assert_eq!(v["fix_attempted"], true);
+    let rem = v["remaining_failures"].as_array().unwrap();
+    assert!(!rem.is_empty());
+
+    // HTML page bundle carries remainingFailures so the page warns the reader.
+    let html = std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap();
+    let bundle = extract_bundle(&html);
+    assert!(!bundle["remainingFailures"].as_array().unwrap().is_empty());
+
+    // Markdown also renders the unresolved check failures.
+    let o_md = env.cadre(&["--json", "show", "last", "--format", "md", "--out", "md"]);
+    assert_eq!(o_md.status.code(), Some(0));
+    let md = std::fs::read_to_string(env.dir.join("work/md/onepager.md")).unwrap();
+    assert!(md.contains("## Unresolved check failures"), "{md}");
+    assert!(md.contains("bold clause missing a number"), "{md}");
+
+    // Terminal summary names the failing check.
+    let shown = env.cadre(&["show", "last"]);
+    let text = String::from_utf8_lossy(&shown.stdout);
+    assert!(
+        text.contains("Checks still failing after the fix pass:"),
+        "{text}"
+    );
+    assert!(text.contains("bold clause missing a number"), "{text}");
+}
+
+#[test]
+fn rate_limited_draft_is_retried_and_substituted_when_allowed() {
+    let env = Env::new("rate-limit-sub");
+    let good = onepager();
+    let reviews = json!({"reviews": [{"draft": "A", "keep": ["k"], "change": [], "missing": []}, {"draft": "B", "keep": ["k"], "change": [], "missing": []}, {"draft": "C", "keep": ["k"], "change": [], "missing": []}, {"draft": "D", "keep": ["k"], "change": [], "missing": []}]});
+    let synth = json!({"content": good.clone(), "provenance": [{"element": "all", "from": ["A"]}]});
+    let pass_checks = json!({"checks": [{"check": "1", "pass": true, "reason": "ok"}]});
+
+    // Case 1: c2 hits rate_limited once, then succeeds on retry.
+    let fx_ok = env.fixture(
+        "ok",
+        json!({"draft": good.clone(), "critique": reviews.clone(), "synthesis": synth.clone(), "check": pass_checks.clone()}),
+    );
+    let fx_flaky = env.fixture(
+        "flaky",
+        json!({
+            "draft": [{"error": "rate_limited", "message": "429 try again"}, good.clone()],
+            "critique": reviews.clone(),
+            "synthesis": synth.clone(),
+            "check": pass_checks.clone()
+        }),
+    );
+    let fx_always_rl = env.fixture(
+        "always_rl",
+        json!({"draft": {"error": "rate_limited", "message": "usage limit reached"}}),
+    );
+    env.config(&format!(
+        "{}{}{}{}{}",
+        fake("c1", &fx_ok),
+        fake("c2", &fx_flaky),
+        fake("c3", &fx_ok),
+        fake("c4", &fx_ok),
+        fake("rl", &fx_always_rl),
+    ));
+
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    let c2 = v["participants"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|p| p["agent"].as_str().unwrap().starts_with("c2"))
+        .unwrap();
+    assert_eq!(c2["draft"], "ok");
+    assert_eq!(c2["retried"], true);
+
+    // Case 2: rl stays rate-limited, no --substitute -> outside_roster names c4 and note mentions it.
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,rl,c3",
+    ]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = stdout_json(&o);
+    assert!(v["outside_roster"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|x| x == "c4"));
+    let ev = events(&o);
+    assert!(ev
+        .iter()
+        .any(|e| e["type"] == "note" && e["message"].as_str().unwrap().contains("--substitute")));
+
+    // Case 3: rl stays rate-limited, WITH --substitute -> a usable outside agent fills in.
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,rl,c3",
+        "--substitute",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    let parts = v["participants"].as_array().unwrap();
+    assert_eq!(
+        parts.len(),
+        4,
+        "substitute should be added as 4th participant"
+    );
+    assert!(parts.iter().any(|p| p["substituted_for"]
+        .as_str()
+        .is_some_and(|s| s.starts_with("rl"))
+        && p["draft"] == "ok"));
+}
+
+#[test]
+fn doctor_json_marks_which_usable_agents_are_in_roster_and_unknown_models_explain_why() {
+    let env = Env::new("doctor-roster");
+    let fx = env.fixture("x", json!({"draft": onepager(), "critique": {"reviews": []}, "synthesis": {"content": onepager(), "provenance": []}, "check": {"checks": []}}));
+    env.config(&format!(
+        "roster = [\"f1\", \"f2\"]\n\n{}{}{}",
+        fake("f1", &fx),
+        fake("f2", &fx),
+        fake("f3", &fx),
+    ));
+    let o = env.cadre(&["--json", "doctor"]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = stdout_json(&o);
+    assert_eq!(v["roster"], json!(["f1", "f2"]));
+    assert_eq!(v["roster_source"], "config");
+    let ua = v["usable_agents"].as_array().unwrap();
+    let find = |n: &str| ua.iter().find(|x| x["name"] == n).unwrap();
+    assert_eq!(find("f1")["in_roster"], true);
+    assert_eq!(find("f2")["in_roster"], true);
+    assert_eq!(find("f3")["in_roster"], false);
+    assert!(find("f3")["reason"]
+        .as_str()
+        .unwrap()
+        .contains("not in configured roster"));
+
+    // Exec agent that reports no model includes model_reason explaining why model is null.
+    let all = json!({
+        "title": "Passkeys For Sign-in",
+        "question": "Should we move sign-in to passkeys?",
+        "answer": "Yes: **sign-in time falls to 6 s**.",
+        "reasons": [
+            {"point": "Faster.", "perspectives": [{"by": "A", "gist": "Median 6 s.", "claims": [{"stance": "supports", "says": "6 s."}]}]},
+            {"point": "Cheaper.", "perspectives": [{"by": "B", "gist": "Fewer resets.", "claims": [{"stance": "supports", "says": "80% fewer."}]}]},
+            {"point": "Broad.", "perspectives": [{"by": "A", "gist": "Every browser.", "claims": [{"stance": "supports", "says": "All browsers."}]}]}
+        ],
+        "differing": [],
+        "next_step": "No decision needed: for information.",
+        "reviews": [],
+        "content": onepager(),
+        "provenance": [{"element": "all", "from": ["A"]}],
+        "checks": [{"check": "1", "pass": true, "reason": "ok"}]
+    });
+    let all_path = env.fixture("sh-all", all);
+    env.config(&format!(
+        "[agents.sh1]\nkind = \"exec\"\ncommand = \"sh\"\nargs = [\"-c\", \"cat > /dev/null; cat {all_path}\"]\n\n[agents.sh2]\nkind = \"exec\"\ncommand = \"sh\"\nargs = [\"-c\", \"cat > /dev/null; cat {all_path}\"]\n"
+    ));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "sh1,sh2",
+    ]);
+    assert_eq!(o.status.code(), Some(0));
+    let v = stdout_json(&o);
+    for p in v["participants"].as_array().unwrap() {
+        assert!(p["model"].is_null());
+        assert!(
+            p["model_reason"].as_str().is_some_and(|r| !r.is_empty()),
+            "expected model_reason when model is null: {p}"
+        );
+    }
 }

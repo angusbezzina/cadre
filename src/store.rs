@@ -16,7 +16,14 @@ use std::sync::Mutex;
 /// 5: one-pager content groups each reason's evidence by participant
 /// (`perspectives`, each with a one-line `gist` and its `claims`); content
 /// written before 5 still renders.
-pub const SCHEMA_VERSION: u32 = 6;
+/// 7: `onepager` supports artifact mode (`sections`, `headline`, `subhead`,
+/// `notes`) alongside decision memos; collab results include `content`,
+/// `content_file`, `roster`, `roster_source`, `usable`, `outside_roster`,
+/// `fix_attempted`, participant `draft_file`/`retried`/`substituted_for`/
+/// `model_reason`; `run_started` reports `roster`, `usable`, `outside_roster`;
+/// `doctor --json` marks which usable agents are in the roster; exit code 7
+/// indicates remaining check failures.
+pub const SCHEMA_VERSION: u32 = 7;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ContextDoc {
@@ -61,6 +68,15 @@ pub struct CollabInputs {
     pub format: crate::config::Format,
     pub template: Option<PathBuf>,
     pub out: Option<PathBuf>,
+    /// One-pager mode: auto (default), decision, or artifact.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<crate::recipes::onepager::OnePagerMode>,
+    /// Allow substituting another usable agent outside the roster when a draft fails.
+    #[serde(default)]
+    pub substitute: bool,
+    /// Where the roster came from (`--agents`, `configured roster`, `detected`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub roster_source: Option<String>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -269,9 +285,31 @@ fn human(ev: &Value) {
     match ev["type"].as_str().unwrap_or("") {
         "run_started" => {
             eprintln!("cadre {} · run {}", s("kind"), s("run"));
-            if let Some(a) = ev["agents"].as_array() {
-                let names: Vec<&str> = a.iter().filter_map(Value::as_str).collect();
-                eprintln!("  agents: {}", names.join(", "));
+            let list = |k: &str| -> Vec<&str> {
+                ev[k]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .filter_map(Value::as_str)
+                    .collect()
+            };
+            let roster = list("roster");
+            let agents = if !roster.is_empty() {
+                roster
+            } else {
+                list("agents")
+            };
+            if !agents.is_empty() {
+                let src = s("roster_source");
+                if src.is_empty() {
+                    eprintln!("  roster ({}): {}", agents.len(), agents.join(", "));
+                } else {
+                    eprintln!("  roster ({}, {src}): {}", agents.len(), agents.join(", "));
+                }
+            }
+            let outside = list("outside_roster");
+            if !outside.is_empty() {
+                eprintln!("  outside roster (usable): {}", outside.join(", "));
             }
         }
         "phase_started" => eprintln!("▸ {}", s("phase")),

@@ -20,6 +20,32 @@ pub fn block(s: &str) -> String {
         .join("\n\n")
 }
 
+/// Verbatim copy for finished artifacts: preserves paragraphs, lists, quotes,
+/// and subheadings while escaping raw HTML tags so agent text cannot inject
+/// unsafe HTML into Markdown.
+pub fn copy_block(s: &str) -> String {
+    let norm = s.replace("\r\n", "\n");
+    let lines: Vec<String> = norm.trim().lines().map(escape_html_tags).collect();
+    lines.join("\n")
+}
+
+fn escape_html_tags(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    let chars: Vec<char> = s.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        let next = chars.get(i + 1).copied();
+        if c == '<' && next.is_some_and(|n| n.is_ascii_alphabetic() || n == '/' || n == '!') {
+            out.push_str("\\<");
+        } else {
+            out.push(c);
+        }
+        i += 1;
+    }
+    out
+}
+
 fn escape(s: &str) -> String {
     let mut out = String::with_capacity(s.len() + 8);
     let chars: Vec<char> = s.chars().collect();

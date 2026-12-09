@@ -17,7 +17,7 @@ Not for facts one lookup answers, for edits to code, or for anything urgent: a d
 ## Before the first run
 
 1. `cadre --version`. If it is missing, tell the user and offer to install it; don't install without asking. Install: `curl -fsSL https://raw.githubusercontent.com/angusbezzina/cadre/main/install.sh | sh`, or `cargo install --git https://github.com/angusbezzina/cadre`.
-2. `cadre doctor --json`. It needs at least two working agents. If it reports fewer, relay what it says to fix (install one, or sign in).
+2. `cadre doctor --json`. It needs at least two working agents. Read `roster` (the agents that will actually run) — not `usable` (which may include agents outside the default roster; `usable_agents` marks `in_roster` for each). If `roster` has fewer than two, relay what `problems` says to fix (install one, or sign in).
 
 ## Running a debate
 
@@ -26,7 +26,7 @@ Not for facts one lookup answers, for edits to code, or for anything urgent: a d
 - **Pick a length from what the user asked for:** a quick answer is `--length short`, a normal request is the default `page`, and "show me everything" or "the whole debate" is `--length full`. The JSON always holds the whole brief; length changes what the terminal and the report show.
 - **Limits.** If the user wants longer or shorter answers, pass `--limit detail=100,argument=40` (`cadre prime` lists the keys).
 - Always pass `--json` and read the one JSON object on stdout; stderr carries progress events. Run it in the background when you can.
-- Exit codes: 0 done · 5 a tie (still a result: relay it) · 2 bad usage · 3 too few agents · 4 too many agents failed · 6 timeout · 130 cancelled (`cadre resume <run>` finishes it).
+- Exit codes: 0 done · 5 a tie (still a result: relay it) · 7 collab checks still failed (artifact written; report `remaining_failures`) · 2 bad usage · 3 too few agents · 4 too many agents failed · 6 timeout · 130 cancelled (`cadre resume <run>` finishes it).
 
 ## Relaying the result
 
@@ -58,7 +58,13 @@ If an agent drops out with "Operation not permitted", your own sandbox stopped c
 
 ## Collaborating
 
-`cadre collab onepager|mock|epic "<brief>" --json` drafts with every agent, has them critique each other, and merges. For `epic`, show the plan from `cadre apply <run>` and run `cadre apply <run> --yes` only when the user agrees.
+`cadre collab onepager|mock|epic "<brief>" --json` drafts with every agent in the roster, has them critique each other, merges, and checks.
+
+- **Reading the result:** stdout JSON carries the merged artifact directly in `content` (and its path in `content_file`), plus rendered files in `files`, who took part in `roster` / `usable` / `outside_roster` / `participants`, and any check problems in `remaining_failures`. The first stderr event (`run_started`) names `roster` and `outside_roster` before the run starts.
+- **One-pager mode:** `onepager` automatically detects whether the brief asks for finished copy (artifact mode: headline, subhead, sections in reading order, panel notes secondary) or a decision memo (question, answer, reasons, next step). Pass `--mode artifact` or `--mode decision` to override.
+- **Rate limits & substitution:** a rate-limited draft is retried once with backoff. If it still fails, `outside_roster` names other usable agents; pass `--substitute` to let cadre pull one in automatically.
+- **Check failures:** if checks still fail after the fix pass, `fixed` is `false`, `remaining_failures` lists every failing check, the page displays them, and cadre exits `7` — report them honestly to the user rather than calling the run clean.
+- For `epic`, show the plan from `cadre apply <run>` and run `cadre apply <run> --yes` only when the user agrees.
 
 ## Sharing a result
 

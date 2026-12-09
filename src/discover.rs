@@ -110,6 +110,10 @@ fn short_reason(msg: &str) -> String {
 }
 
 pub fn status(name: &str, spec: &AgentSpec, with_usage: bool) -> Status {
+    status_opts(name, spec, with_usage, true)
+}
+
+fn status_opts(name: &str, spec: &AgentSpec, with_usage: bool, with_version: bool) -> Status {
     let mut st = Status {
         name: name.to_string(),
         kind: spec.kind,
@@ -133,7 +137,7 @@ pub fn status(name: &str, spec: &AgentSpec, with_usage: bool) -> Status {
                 Some(path) => {
                     st.installed = true;
                     st.usable = true;
-                    if !spec.version_args.is_empty() {
+                    if with_version && !spec.version_args.is_empty() {
                         st.version = run_quick(&path, &spec.version_args, Duration::from_secs(5));
                     }
                     if !spec.verified {
@@ -343,6 +347,71 @@ fn resolve_shared_ports(cfg: &Config, st: &mut [Status]) {
 
 pub fn all(cfg: &Config, with_usage: bool) -> Vec<Status> {
     some(cfg, |_| true, with_usage)
+}
+
+/// Fast usability probe for run startup: skips spawning `--version` subprocesses.
+pub fn usable_fast(cfg: &Config) -> Vec<Status> {
+    std::thread::scope(|s| {
+        let hs: Vec<_> = cfg
+            .agents
+            .iter()
+            .map(|(n, spec)| s.spawn(move || status_opts(n, spec, false, false)))
+            .collect();
+        let mut st: Vec<Status> = hs.into_iter().filter_map(|h| h.join().ok()).collect();
+        resolve_shared_ports(cfg, &mut st);
+        st.retain(|x| x.usable);
+        st.sort_by_key(|x| (!x.verified_preset, x.name.clone()));
+        st
+    })
+}
+
+/// Whether `agent_name` (base name) is present in `roster` (matching `name` or `name:model`).
+pub fn in_roster(agent_name: &str, roster: &[String]) -> bool {
+    roster
+        .iter()
+        .any(|r| r.split(':').next() == Some(agent_name))
+}
+
+/// Usable agents that can be invoked right away and are outside `roster`.
+/// Verified agents come first, then alphabetical.
+pub fn outside_roster(usable: &[Status], roster: &[String]) -> Vec<String> {
+    let mut out: Vec<(bool, String)> = Vec::new();
+    for s in usable {
+        if !s.usable || in_roster(&s.name, roster) {
+            continue;
+        }
+        if s.needs_model {
+            if let Some(m) = s.models.iter().find(|m| !m.contains("embed")) {
+                out.push((!s.verified_preset, format!("{}:{m}", s.name)));
+            }
+        } else {
+            out.push((!s.verified_preset, s.name.clone()));
+        }
+    }
+    out.sort();
+    out.into_iter().map(|(_, id)| id).collect()
+}
+
+/// Why a usable agent is not in the active roster (None when it is in the roster).
+pub fn roster_exclusion_reason(cfg: &Config, s: &Status, roster: &[String]) -> Option<String> {
+    if in_roster(&s.name, roster) {
+        return None;
+    }
+    if cfg.roster.is_some() {
+        return Some("not in configured roster".into());
+    }
+    if !s.verified_preset {
+        return Some(
+            "unverified preset; not in default roster (add with --agents or `cadre agents use`)"
+                .into(),
+        );
+    }
+    if !cfg.agents.get(&s.name).is_some_and(|a| a.auto) {
+        return Some("not in default roster (add with --agents or `cadre agents use`)".into());
+    }
+    Some(format!(
+        "default roster caps at {AUTO_ROSTER_MAX} agents (add with --agents or `cadre agents use`)"
+    ))
 }
 
 /// The status of each agent that `pick` accepts, probed in parallel.
