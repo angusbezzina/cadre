@@ -23,7 +23,18 @@ use std::sync::Mutex;
 /// `model_reason`; `run_started` reports `roster`, `usable`, `outside_roster`;
 /// `doctor --json` marks which usable agents are in the roster; exit code 7
 /// indicates remaining check failures.
-pub const SCHEMA_VERSION: u32 = 7;
+/// 8: collab drafts are written freely and the lead's merge is converted to
+/// the schema (`convert` phase); reviews judge each checklist item and rank
+/// the drafts, and the lead fuses the top-ranked ones (`rankings`,
+/// `standings`, `overruled`, `judges` in the result); capped fix rounds
+/// (`--rounds`, `rounds_used`, `max_rounds`, `stop_reason`); new recipes
+/// `doc` (the default when no recipe is named) and `files`, and user recipes
+/// loaded from recipe folders (`recipe` is any name); `--from` edits existing
+/// files (`propose`, `review`, `decide` phases; `edits`, `from` in the
+/// result); `collab revise` makes a new run linked to its `parent_run`; pages
+/// carry how they were made (bundle `process`, kinds `doc` and `files`);
+/// one-pagers default to HTML.
+pub const SCHEMA_VERSION: u32 = 8;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ContextDoc {
@@ -77,10 +88,37 @@ pub struct CollabInputs {
     /// Where the roster came from (`--agents`, `configured roster`, `detected`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub roster_source: Option<String>,
+    /// The most fix rounds after the checks (`--rounds`); none means one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<u32>,
+    /// Files to start from (`--from`): each file's name and text when the
+    /// run started.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from: Vec<ContextDoc>,
+    /// Where those files are, so the run never writes over them.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub from_paths: Vec<PathBuf>,
+    /// A revision (`collab revise`): the run it revises.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    /// The feedback the revision answers.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<String>,
+    /// The revised run's content.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub previous: Option<Value>,
+    /// The revised run's letters (agent to letter), kept where the agents are
+    /// the same so attributions in its content still name the right agent.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub parent_labels: std::collections::BTreeMap<String, String>,
+    /// A user recipe's definition, copied in when the run started.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub custom: Option<crate::recipes::data::RecipeDef>,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 #[serde(tag = "kind", rename_all = "snake_case")]
+#[allow(clippy::large_enum_variant)]
 pub enum RunInputs {
     Debate(DebateInputs),
     Collab(CollabInputs),

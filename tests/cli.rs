@@ -94,7 +94,7 @@ fn debate_names_the_winner_and_its_model() {
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 7));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 8));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
@@ -710,6 +710,8 @@ fn onepager_renders_markdown_html_and_a_user_template() {
         "--agents",
         "c1,c2,c3",
         "--out",
+        "md",
+        "--format",
         "md",
     ]);
     assert_eq!(
@@ -1566,6 +1568,8 @@ fn artifact_onepager_returns_finished_copy_catches_paraphrase_and_includes_conte
         "c1,c2,c3",
         "--out",
         "page",
+        "--format",
+        "md",
     ]);
     assert_eq!(
         o.status.code(),
@@ -1687,7 +1691,7 @@ fn remaining_check_failures_report_fixed_false_exit_7_and_warn_on_page() {
     let shown = env.cadre(&["show", "last"]);
     let text = String::from_utf8_lossy(&shown.stdout);
     assert!(
-        text.contains("Checks still failing after the fix pass:"),
+        text.contains("Checks still failing (a fix changed nothing):"),
         "{text}"
     );
     assert!(text.contains("bold clause missing a number"), "{text}");
@@ -1865,4 +1869,863 @@ fn doctor_json_marks_which_usable_agents_are_in_roster_and_unknown_models_explai
             "expected model_reason when model is null: {p}"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Collaborate on any output (cadre-3jq.6.8)
+// ---------------------------------------------------------------------------
+
+fn doc_content() -> Value {
+    json!({
+        "title": "Photo Sorter",
+        "headline": "Photo Sorter",
+        "subhead": "Sorts your photos by the date they were taken.",
+        "sections": [{"heading": "Install", "body": "Run `make install`."}, {"heading": "Use", "body": "Run `sorter ~/Pictures`."}],
+        "notes": [],
+        "differing": []
+    })
+}
+
+/// Four fake agents for a doc: free-text drafts, reviews that rank B, A, C, D
+/// (less the reviewer), a merge in prose that needs converting, and checks.
+fn doc_config(env: &Env, failing_ranker: Option<&str>) -> String {
+    let mut cfg = String::new();
+    for name in ["c1", "c2", "c3", "c4"] {
+        let items: Vec<Value> = ["A", "B", "C", "D"]
+            .iter()
+            .map(|d| json!({"draft": d, "checks": [{"check": "1", "pass": *d == "B", "note": "n"}], "keep": [format!("keep from {d}")], "change": [], "missing": []}))
+            .collect();
+        let reviews = json!({"reviews": items, "ranking": ["B", "A", "C", "D"]});
+        let critique = if failing_ranker == Some(name) {
+            json!({"error": "failed", "message": "scripted failure"})
+        } else {
+            reviews
+        };
+        let fx = json!({
+            "draft": format!("# Photo Sorter\n\nA free-written draft by {name}.\n\n## Install\n\nmake install"),
+            "critique": critique,
+            "synthesis": "# Photo Sorter\n\nSorts your photos by the date they were taken.\n\n## Install\n\nRun `make install`.\n\n## Sources\n- intro: B\n\n## Overruled\n- Ship a GUI first (D): the brief asks for a command-line tool.",
+            "convert": {
+                "content": doc_content(),
+                "provenance": [{"element": "intro", "from": ["B"]}],
+                "overruled": [{"view": "Ship a GUI first.", "from": ["D"], "why": "The brief asks for a command-line tool."}]
+            },
+            "check": {"checks": [{"check": "1", "pass": true, "reason": "ok"}]}
+        });
+        let path = env.fixture(name, fx);
+        cfg.push_str(&fake(name, &path));
+    }
+    cfg
+}
+
+#[test]
+fn a_brief_alone_makes_a_doc_ranked_fused_converted_and_shown_with_its_provenance() {
+    let env = Env::new("doc");
+    env.config(&doc_config(&env, None));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "Write a README for a photo sorter",
+        "--agents",
+        "c1,c2,c3,c4",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["schemaVersion"], 8);
+    assert_eq!(v["recipe"], "doc");
+    assert_eq!(v["mode"], "fresh");
+    // B: 3+3+3, A: 3+2+2, C: 2+2+1, D: 1+1+1; the top three are fused.
+    let st: Vec<(String, u64, bool)> = v["standings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| {
+            (
+                s["label"].as_str().unwrap().to_string(),
+                s["score"].as_u64().unwrap(),
+                s["fused"].as_bool().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        st,
+        vec![
+            ("B".into(), 9, true),
+            ("A".into(), 7, true),
+            ("C".into(), 5, true),
+            ("D".into(), 3, false)
+        ]
+    );
+    assert_eq!(v["standings"][0]["agent"], "c2:c2-model");
+    assert_eq!(v["rankings"].as_array().unwrap().len(), 4);
+    assert!(v["rankings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|r| !r["order_labels"].as_array().unwrap().contains(&r["label"])));
+    assert_eq!(v["overruled"][0]["labels"], json!(["D"]));
+    assert_eq!(v["overruled"][0]["from"], json!(["c4:c4-model"]));
+    assert_eq!(v["provenance"][0]["labels"], json!(["B"]));
+    // The judges are everyone but the lead.
+    let judges = v["judges"].as_array().unwrap();
+    assert_eq!(judges.len(), 3);
+    assert!(!judges.contains(&v["lead"]["agent"]));
+    assert_eq!(v["max_rounds"], 1);
+    assert_eq!(v["stop_reason"], "passed");
+    let ev = events(&o);
+    assert!(ev
+        .iter()
+        .any(|e| e["type"] == "phase_started" && e["phase"] == "convert"));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 8));
+
+    // HTML is the default; the page carries how it was made.
+    let page = v["files"][0].as_str().unwrap();
+    assert!(page.ends_with("out/doc.html"), "{page}");
+    let html = std::fs::read_to_string(page).unwrap();
+    assert!(fetches(&html).is_empty(), "{:?}", fetches(&html));
+    let bundle = extract_bundle(&html);
+    assert_eq!(bundle["kind"], "doc");
+    assert_eq!(bundle["onepager"]["content"]["headline"], "Photo Sorter");
+    assert_eq!(bundle["process"]["standings"].as_array().unwrap().len(), 4);
+    assert_eq!(bundle["process"]["overruled"][0]["by"], json!(["D"]));
+    assert!(bundle["markdown"]
+        .as_str()
+        .unwrap()
+        .contains("## How it was made"));
+
+    // `show` re-renders it as Markdown, with the provenance.
+    let o = env.cadre(&["--json", "show", "last", "--format", "md", "--out", "md"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let md = std::fs::read_to_string(env.dir.join("work/md/doc.md")).unwrap();
+    assert!(md.starts_with("# Photo Sorter"), "{md}");
+    assert!(
+        md.contains("### Overruled by the lead") && md.contains("Ship a GUI first."),
+        "{md}"
+    );
+    assert!(md.contains("Drafts ranked anonymously"), "{md}");
+
+    // A failed ranker is left out; the rest still rank.
+    env.config(&doc_config(&env, Some("c3")));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "doc",
+        "Write a README",
+        "--agents",
+        "c1,c2,c3,c4",
+        "--format",
+        "md",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["rankings"].as_array().unwrap().len(), 3);
+    assert!(v["files"][0].as_str().unwrap().ends_with("out/doc.md"));
+    let scores: Vec<u64> = v["standings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|s| s["score"].as_u64().unwrap())
+        .collect();
+    assert!(scores.windows(2).all(|w| w[0] >= w[1]), "{scores:?}");
+
+    // The collab schema takes any recipe name.
+    let o = env.cadre(&["schema", "collab"]);
+    let schema: Value = serde_json::from_slice(&o.stdout).unwrap();
+    assert_eq!(schema["properties"]["recipe"]["type"], "string");
+    assert!(schema["properties"]["standings"].is_object());
+}
+
+#[test]
+fn a_roster_of_two_ranks_each_other_and_the_judge_is_not_the_lead() {
+    let env = Env::new("doc-two");
+    env.config(&doc_config(&env, None));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "Write a README",
+        "--agents",
+        "c1,c2",
+        "--lead",
+        "c2",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["lead"]["agent"], "c2:c2-model");
+    assert_eq!(v["judges"], json!(["c1:c1-model"]));
+    assert_eq!(v["standings"].as_array().unwrap().len(), 2);
+    assert!(v["standings"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|s| s["fused"] == true && s["score"] == 1));
+}
+
+const README: &str =
+    "# Tool\n\nIt does things.\n\n## Install\n\nRun make.\n\n## Licence\n\nMIT, unchanged.\n";
+
+fn edit_config(env: &Env) -> String {
+    let mut cfg = String::new();
+    let proposals = [
+        (
+            "c1",
+            json!({"edits": [{"file": "README.md", "find": "It does things.", "replace": "It sorts photos by date.", "why": "Say what it does."}]}),
+        ),
+        (
+            "c2",
+            json!({"edits": [{"file": "README.md", "find": "does things", "replace": "does many things", "why": "More."}]}),
+        ),
+        (
+            "c3",
+            json!({"edits": [{"file": "README.md", "find": "Not in the file.", "replace": "x", "why": "Wrong."}, {"file": "README.md", "find": "Run make.", "replace": "Run `make install`.", "why": "The real command."}]}),
+        ),
+    ];
+    for (name, propose) in proposals {
+        let votes: Vec<Value> = ["A1", "B1", "C1", "C2"]
+            .iter()
+            .map(|id| json!({"edit": id, "accept": true, "reason": "ok"}))
+            .collect();
+        let fx = json!({
+            "propose": propose,
+            "review": {"votes": votes},
+            "decide": {"accept": ["A1", "B1", "C2", "C1"], "overruled": [{"view": "Say \"many things\".", "from": ["B"], "why": "Vaguer than A1."}]},
+            "check": {"checks": [{"check": "1", "pass": true, "reason": "ok"}]}
+        });
+        let path = env.fixture(name, fx);
+        cfg.push_str(&fake(name, &path));
+    }
+    cfg
+}
+
+#[test]
+fn from_a_file_applies_accepted_edits_keeps_the_rest_verbatim_and_never_touches_the_source() {
+    let env = Env::new("from");
+    env.config(&edit_config(&env));
+    let src = env.dir.join("work/README.md");
+    std::fs::write(&src, README).unwrap();
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "doc",
+        "Tighten this README",
+        "--from",
+        "README.md",
+        "--agents",
+        "c1,c2,c3",
+        "--out",
+        "edited",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["mode"], "edit");
+    assert_eq!(v["from"], json!(["README.md"]));
+    let status = |id: &str| {
+        v["edits"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|e| e["id"] == id)
+            .map(|e| e["status"].as_str().unwrap().to_string())
+    };
+    assert_eq!(status("A1").as_deref(), Some("applied"));
+    assert_eq!(status("B1").as_deref(), Some("conflict"));
+    assert_eq!(status("C1").as_deref(), Some("failed"));
+    assert_eq!(status("C2").as_deref(), Some("applied"));
+    let a1 = v["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "A1")
+        .unwrap();
+    assert_eq!(a1["agent"], "c1:c1-model");
+    assert_eq!(v["overruled"][0]["labels"], json!(["B"]));
+    // Untouched text is byte for byte; the source is unchanged.
+    let expect = README
+        .replace("It does things.", "It sorts photos by date.")
+        .replace("Run make.", "Run `make install`.");
+    let out = std::fs::read_to_string(env.dir.join("work/edited/README.md")).unwrap();
+    assert_eq!(out, expect);
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), README);
+    assert_eq!(v["content"]["text"], expect);
+    let files: Vec<&str> = v["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| f.as_str().unwrap())
+        .collect();
+    assert!(
+        files.iter().any(|f| f.ends_with("edited/doc.html")),
+        "{files:?}"
+    );
+    let bundle =
+        extract_bundle(&std::fs::read_to_string(env.dir.join("work/edited/doc.html")).unwrap());
+    assert_eq!(bundle["process"]["edits"].as_array().unwrap().len(), 4);
+    let ev = events(&o);
+    for phase in ["propose", "review", "decide"] {
+        assert!(
+            ev.iter()
+                .any(|e| e["type"] == "phase_started" && e["phase"] == phase),
+            "{phase}"
+        );
+    }
+
+    // An --out that would write over the source is refused before any turn.
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "doc",
+        "x",
+        "--from",
+        "README.md",
+        "--agents",
+        "c1,c2,c3",
+        "--out",
+        ".",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(2),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert_eq!(std::fs::read_to_string(&src).unwrap(), README);
+    // Recipes that start from a blank page refuse --from.
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "mock",
+        "x",
+        "--from",
+        "README.md",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+#[test]
+fn a_revision_is_a_new_run_linked_to_its_parent_which_stays_as_it_was() {
+    let env = Env::new("revise");
+    let log = env.dir.join("prompts.txt");
+    // One reply that fits every revise phase, from agents that keep their prompts.
+    let reply = env.fixture(
+        "reply",
+        json!({
+            "reviews": [{"draft": "current", "checks": [], "keep": ["k"], "change": ["c"], "missing": []}],
+            "ranking": [],
+            "content": onepager(),
+            "provenance": [{"element": "answer", "from": ["A"]}],
+            "overruled": [],
+            "checks": [{"check": "1", "pass": true, "reason": "ok"}]
+        }),
+    );
+    let mut cfg = collab_config(&env, onepager(), None);
+    for name in ["sh1", "sh2"] {
+        cfg.push_str(&format!(
+            "[agents.{name}]\nkind = \"exec\"\ncommand = \"sh\"\nargs = [\"-c\", \"cat >> {}; cat {reply}\"]\n\n",
+            log.display()
+        ));
+    }
+    env.config(&cfg);
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let parent = stdout_json(&o);
+    let parent_dir = PathBuf::from(parent["run_dir"].as_str().unwrap());
+    let before = snapshot(&parent_dir);
+
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "revise",
+        "last",
+        "Say who decides, by Friday",
+        "--agents",
+        "sh1,sh2",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["mode"], "revise");
+    assert_eq!(v["recipe"], "onepager");
+    assert_eq!(v["parent_run"], parent["run"]);
+    assert_eq!(v["feedback"], "Say who decides, by Friday");
+    assert!(v["files"][0].as_str().unwrap().ends_with("onepager.html"));
+    let bundle = extract_bundle(&std::fs::read_to_string(v["files"][0].as_str().unwrap()).unwrap());
+    assert_eq!(bundle["process"]["parent"], parent["run"]);
+    // Every agent saw the feedback and the previous content.
+    let prompts = std::fs::read_to_string(&log).unwrap();
+    assert!(
+        prompts.matches("Say who decides, by Friday").count() >= 2,
+        "{prompts}"
+    );
+    assert!(prompts.contains("Passkeys For Sign-in"));
+    // The parent run is exactly as it was.
+    assert_eq!(snapshot(&parent_dir), before);
+    let dir = PathBuf::from(v["run_dir"].as_str().unwrap());
+    let run: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(run["inputs"]["parent"], parent["run"]);
+    assert!(run["inputs"]["previous"].is_object());
+
+    // A debate cannot be revised; nor can a run that never finished.
+    let o = env.cadre(&["--json", "collab", "revise", "nope", "x"]);
+    assert_eq!(o.status.code(), Some(2));
+}
+
+fn snapshot(dir: &Path) -> Vec<(String, Vec<u8>)> {
+    let mut out = Vec::new();
+    fn walk(root: &Path, p: &Path, out: &mut Vec<(String, Vec<u8>)>) {
+        let mut entries: Vec<_> = std::fs::read_dir(p)
+            .unwrap()
+            .flatten()
+            .map(|e| e.path())
+            .collect();
+        entries.sort();
+        for e in entries {
+            if e.is_dir() {
+                walk(root, &e, out);
+            } else {
+                out.push((
+                    e.strip_prefix(root).unwrap().display().to_string(),
+                    std::fs::read(&e).unwrap(),
+                ));
+            }
+        }
+    }
+    walk(dir, dir, &mut out);
+    out
+}
+
+#[test]
+fn fix_rounds_stop_when_the_checks_pass_when_a_fix_changes_nothing_and_at_the_cap() {
+    let screen = |html: &str| json!({"title": "Billing", "shell": "web", "notes": "n", "screens": [{"name": "Plan", "state": "The plan.", "path": "/billing", "html": html}]});
+    let bad = |n: u32| {
+        screen(&format!(
+            "<script src=\"https://cdn.example/x.js\"></script><div class=app>Plan {n}</div>"
+        ))
+    };
+    let good = screen("<div class=app>Pro plan</div>");
+    let env = Env::new("rounds");
+
+    // Fixed in the first round: stops early though three were allowed.
+    env.config(&collab_config(&env, bad(0), Some(good.clone())));
+    let o = env.cadre(&[
+        "--json", "collab", "mock", "Billing", "--agents", "c1,c2,c3", "--rounds", "3",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(
+        (
+            v["rounds_used"].as_u64(),
+            v["max_rounds"].as_u64(),
+            v["stop_reason"].as_str()
+        ),
+        (Some(1), Some(3), Some("passed"))
+    );
+
+    // A fix that changes nothing ends the rounds.
+    env.config(&collab_config(&env, bad(0), Some(bad(0))));
+    let o = env.cadre(&[
+        "--json", "collab", "mock", "Billing", "--agents", "c1,c2,c3", "--rounds", "3",
+    ]);
+    assert_eq!(o.status.code(), Some(7));
+    let v = stdout_json(&o);
+    assert_eq!(
+        (v["rounds_used"].as_u64(), v["stop_reason"].as_str()),
+        (Some(1), Some("unchanged"))
+    );
+
+    // Fixes that keep failing run to the cap.
+    let mut cfg = String::new();
+    for name in ["c1", "c2", "c3"] {
+        let fx = json!({
+            "draft": bad(0),
+            "critique": {"reviews": [], "ranking": []},
+            "synthesis": {"content": bad(0), "provenance": []},
+            "check": {"checks": [{"check": "1", "pass": true, "reason": "ok"}]},
+            "fix": {"content": bad(1), "provenance": []},
+            "fix.2": {"content": bad(2), "provenance": []},
+            "fix.3": {"content": bad(3), "provenance": []}
+        });
+        let path = env.fixture(name, fx);
+        cfg.push_str(&fake(name, &path));
+    }
+    env.config(&cfg);
+    let o = env.cadre(&[
+        "--json", "collab", "mock", "Billing", "--agents", "c1,c2,c3", "--rounds", "2",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(7),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(
+        (v["rounds_used"].as_u64(), v["stop_reason"].as_str()),
+        (Some(2), Some("cap"))
+    );
+    let ev = events(&o);
+    assert!(ev.iter().any(|e| e["phase"] == "fix.2"));
+    assert!(!ev.iter().any(|e| e["phase"] == "fix.3"));
+
+    // The cap is three; the default stays one.
+    let o = env.cadre(&[
+        "--json", "collab", "mock", "Billing", "--agents", "c1,c2,c3", "--rounds", "4",
+    ]);
+    assert_eq!(o.status.code(), Some(2));
+    env.config(&format!("collab_rounds = 0\n{cfg}"));
+    let o = env.cadre(&[
+        "--json", "collab", "mock", "Billing", "--agents", "c1,c2,c3",
+    ]);
+    let v = stdout_json(&o);
+    assert_eq!(
+        (v["rounds_used"].as_u64(), v["stop_reason"].as_str()),
+        (None, Some("no_rounds"))
+    );
+}
+
+#[test]
+fn files_land_only_under_out_and_never_through_a_symlink() {
+    let env = Env::new("files");
+    let set = |path: &str| {
+        json!({"title": "Make targets", "summary": "A Makefile and a script.", "files": [
+            {"path": "Makefile", "content": "all:\n\t./bin/build.sh\n", "why": "Entry point.", "by": ["A"]},
+            {"path": path, "content": "#!/bin/sh\necho build\n", "why": "The build.", "by": ["B", "C"]}
+        ]})
+    };
+    // The first merge escapes with `..`; the fix puts it back inside.
+    env.config(&collab_config(
+        &env,
+        set("../build.sh"),
+        Some(set("bin/build.sh")),
+    ));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "files",
+        "A Makefile and build script",
+        "--agents",
+        "c1,c2,c3",
+        "--out",
+        "proj",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["fixed"], true);
+    assert!(!env.dir.join("work/build.sh").exists() && !env.dir.join("build.sh").exists());
+    assert_eq!(
+        std::fs::read_to_string(env.dir.join("work/proj/bin/build.sh")).unwrap(),
+        "#!/bin/sh\necho build\n"
+    );
+    assert!(env.dir.join("work/proj/Makefile").exists());
+    let page = v["files"][0].as_str().unwrap();
+    assert!(page.ends_with("out/files.html"), "{page}");
+    let bundle = extract_bundle(&std::fs::read_to_string(page).unwrap());
+    assert_eq!(bundle["kind"], "files");
+    assert_eq!(
+        bundle["files"]["content"]["files"][1]["by"],
+        json!(["B", "C"])
+    );
+    // Nothing ran: the script is only a file.
+    assert!(!env.dir.join("work/proj/bin/build.sh.ran").exists());
+
+    // A symlink inside --out that points outside is refused.
+    #[cfg(unix)]
+    {
+        let outside = env.dir.join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        std::fs::create_dir_all(env.dir.join("work/linked")).unwrap();
+        std::os::unix::fs::symlink(&outside, env.dir.join("work/linked/bin")).unwrap();
+        let o = env.cadre(&[
+            "--json",
+            "collab",
+            "files",
+            "A Makefile and build script",
+            "--agents",
+            "c1,c2,c3",
+            "--out",
+            "linked",
+        ]);
+        assert_eq!(
+            o.status.code(),
+            Some(2),
+            "{}",
+            String::from_utf8_lossy(&o.stderr)
+        );
+        assert!(!outside.join("build.sh").exists());
+    }
+
+    // --from: edit a file and add a new one; the source stays as it was.
+    let src = env.dir.join("work/run.sh");
+    std::fs::write(&src, "#!/bin/sh\necho hi\n").unwrap();
+    let mut cfg = String::new();
+    for (name, propose) in [
+        (
+            "c1",
+            json!({"edits": [{"file": "run.sh", "find": "echo hi", "replace": "echo hello", "why": "Friendlier."}]}),
+        ),
+        (
+            "c2",
+            json!({"edits": [{"file": "notes/README.md", "find": "", "replace": "Run ./run.sh\n", "why": "Docs."}]}),
+        ),
+        (
+            "c3",
+            json!({"edits": [{"file": "../evil.sh", "find": "", "replace": "x", "why": "Escape."}]}),
+        ),
+    ] {
+        let fx = json!({
+            "propose": propose,
+            "review": {"votes": [{"edit": "A1", "accept": true, "reason": "ok"}, {"edit": "B1", "accept": true, "reason": "ok"}]},
+            "decide": {"accept": ["A1", "B1"], "overruled": []},
+            "check": {"checks": [{"check": "1", "pass": true, "reason": "ok"}]}
+        });
+        let path = env.fixture(name, fx);
+        cfg.push_str(&fake(name, &path));
+    }
+    env.config(&cfg);
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "files",
+        "Polish the script",
+        "--from",
+        "run.sh",
+        "--agents",
+        "c1,c2,c3",
+        "--out",
+        "patched",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(
+        std::fs::read_to_string(env.dir.join("work/patched/run.sh")).unwrap(),
+        "#!/bin/sh\necho hello\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(env.dir.join("work/patched/notes/README.md")).unwrap(),
+        "Run ./run.sh\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(&src).unwrap(),
+        "#!/bin/sh\necho hi\n"
+    );
+    let c1 = v["edits"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|e| e["id"] == "C1")
+        .unwrap();
+    assert_eq!(c1["status"], "failed");
+    assert!(!env.dir.join("evil.sh").exists() && !env.dir.join("work/evil.sh").exists());
+    let by: Vec<&Value> = v["content"]["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|f| &f["by"])
+        .collect();
+    assert!(
+        by.contains(&&json!(["A"])) && by.contains(&&json!(["B"])),
+        "{by:?}"
+    );
+}
+
+#[test]
+fn a_recipe_folder_runs_as_a_recipe_and_a_bad_one_is_a_usage_error() {
+    let env = Env::new("recipes");
+    let project = env.dir.join("work/.cadre/recipes/release-notes");
+    std::fs::create_dir_all(&project).unwrap();
+    std::fs::write(
+        project.join("recipe.toml"),
+        "describe = \"release notes for one version\"\nguidance = \"Lead with what users notice.\"\nchecks = [\"Every change says what users notice.\"]\nsections = [\"Install\", \"Use\"]\nmax_words = 200\n",
+    )
+    .unwrap();
+    // A user recipe of the same name is overridden by the project's.
+    let user = env.dir.join("recipes/release-notes");
+    std::fs::create_dir_all(&user).unwrap();
+    std::fs::write(
+        user.join("recipe.toml"),
+        "describe = \"the user's\"\nguidance = \"g\"\n",
+    )
+    .unwrap();
+    let bad = env.dir.join("work/.cadre/recipes/broken");
+    std::fs::create_dir_all(&bad).unwrap();
+    std::fs::write(
+        bad.join("recipe.toml"),
+        "describe = \"x\"\nguidnace = \"typo\"\n",
+    )
+    .unwrap();
+    env.config(&collab_config(&env, doc_content(), None));
+
+    let o = env.cadre(&["--json", "recipes"]);
+    let v = stdout_json(&o);
+    let rn = v["recipes"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["name"] == "release-notes")
+        .unwrap();
+    assert_eq!(rn["scope"], "project");
+    assert_eq!(rn["describe"], "release notes for one version");
+    assert!(v["errors"][0].as_str().unwrap().contains("guidnace"));
+    assert_eq!(o.status.code(), Some(2));
+
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "release-notes",
+        "Notes for 2.0",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    let v = stdout_json(&o);
+    assert_eq!(v["recipe"], "release-notes");
+    assert!(v["files"][0]
+        .as_str()
+        .unwrap()
+        .ends_with("out/release-notes.html"));
+    let dir = PathBuf::from(v["run_dir"].as_str().unwrap());
+    let run: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).unwrap()).unwrap();
+    assert_eq!(
+        run["inputs"]["custom"]["sections"],
+        json!(["Install", "Use"])
+    );
+    // `show` and share-style rendering read the recipe from the run, not the folder.
+    std::fs::remove_dir_all(&project).unwrap();
+    let o = env.cadre(&["--json", "show", "last", "--format", "md", "--out", "md"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(env.dir.join("work/md/release-notes.md").exists());
+
+    // A malformed recipe is a usage error, not a panic.
+    let o = env.cadre(&["--json", "collab", "broken", "x", "--agents", "c1,c2,c3"]);
+    assert_eq!(o.status.code(), Some(2));
+    assert!(String::from_utf8_lossy(&o.stdout).contains("guidnace"));
+    let o = env.cadre(&["--json", "collab", "nonesuch", "x", "--agents", "c1,c2,c3"]);
+    assert_eq!(o.status.code(), Some(2));
+
+    // Export writes a folder that runs.
+    let o = env.cadre(&["--json", "recipes", "export", "my-notes"]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+    assert!(env
+        .dir
+        .join("work/.cadre/recipes/my-notes/recipe.toml")
+        .exists());
+    assert_eq!(
+        env.cadre(&["--json", "recipes", "export", "my-notes"])
+            .status
+            .code(),
+        Some(2)
+    );
+    let o = env.cadre(&[
+        "--json", "collab", "my-notes", "Notes", "--agents", "c1,c2,c3",
+    ]);
+    assert_eq!(
+        o.status.code(),
+        Some(0),
+        "{}",
+        String::from_utf8_lossy(&o.stderr)
+    );
+
+    // One-pagers default to HTML; format = "md" in config opts out.
+    env.config(&collab_config(&env, onepager(), None));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert!(stdout_json(&o)["files"][0]
+        .as_str()
+        .unwrap()
+        .ends_with("onepager.html"));
+    env.config(&format!(
+        "format = \"md\"\n{}",
+        collab_config(&env, onepager(), None)
+    ));
+    let o = env.cadre(&[
+        "--json",
+        "collab",
+        "onepager",
+        "Spike passkeys",
+        "--agents",
+        "c1,c2,c3",
+    ]);
+    assert!(stdout_json(&o)["files"][0]
+        .as_str()
+        .unwrap()
+        .ends_with("onepager.md"));
 }

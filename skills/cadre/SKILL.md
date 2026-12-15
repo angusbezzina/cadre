@@ -1,6 +1,6 @@
 ---
 name: cadre
-description: Convene the other AI agents on this machine (Claude Code, Codex, Antigravity, opencode, Copilot, Qwen Code, Kimi, local model servers such as Ollama, and hosted APIs) to debate a question and return a decision with the arguments for it and the counterarguments against it, or to collaborate on a one-pager, a mock UI or a beads epic. Use when a decision would benefit from independent second opinions from other models, or when the user asks to debate something, get other models' views, or have the agents collaborate.
+description: Convene the other AI agents on this machine (Claude Code, Codex, Antigravity, opencode, Copilot, Qwen Code, Kimi, local model servers such as Ollama, and hosted APIs) to debate a question and return a decision with the arguments for it and the counterarguments against it, or to collaborate on any document, a one-pager, a mock UI, a set of files or a beads epic. Use when a decision would benefit from independent second opinions from other models, or when the user asks to debate something, get other models' views, or have the agents collaborate.
 ---
 
 # cadre
@@ -58,7 +58,13 @@ If an agent drops out with "Operation not permitted", your own sandbox stopped c
 
 ## Collaborating
 
-`cadre collab onepager|mock|epic "<brief>" --json` drafts with every agent in the roster, has them critique each other, merges, and checks.
+`cadre collab [doc|onepager|mock|epic|files|<user recipe>] "<brief>" --json` drafts with every agent in the roster, has them review and rank each other's drafts against a checklist, has the lead fuse the best, and checks. With only a brief it makes a `doc` (any free-form document). Pages are HTML by default; pass `--format md` when you want Markdown.
+
+- **Existing file:** `--from FILE` makes the agents propose targeted edits instead of writing from scratch; untouched text stays byte for byte, the source is never changed, and `edits` lists what was applied, rejected, in conflict or unappliable. Use it when the user already has a draft.
+- **Feedback on a result:** `cadre collab revise <run> "feedback" --json` revises a finished run as a new run (`parent_run`); prefer it to a fresh run when the user wants changes.
+- **Dissent:** `standings` and `rankings` show how the drafts ranked; `overruled` lists the views the lead did not take and why. Relay a substantial overruled view rather than presenting the result as unanimous.
+- **Rounds:** `--rounds N` (0–3, default 1) allows more fix rounds after the checks; they stop early when checks pass (`stop_reason`).
+- **User recipes:** `cadre recipes --json` lists recipes, including the user's own folders.
 
 - **Reading the result:** stdout JSON carries the merged artifact directly in `content` (and its path in `content_file`), plus rendered files in `files`, who took part in `roster` / `usable` / `outside_roster` / `participants`, and any check problems in `remaining_failures`. The first stderr event (`run_started`) names `roster` and `outside_roster` before the run starts.
 - **One-pager mode:** `onepager` automatically detects whether the brief asks for finished copy (artifact mode: headline, subhead, sections in reading order, panel notes secondary) or a decision memo (question, answer, reasons, next step). Pass `--mode artifact` or `--mode decision` to override.
@@ -68,7 +74,7 @@ If an agent drops out with "Operation not permitted", your own sandbox stopped c
 
 ## Sharing a result
 
-Every page (`debate.html`, `onepager.html`, `mock.html`) embeds Cadre's interactive viewer and carries a Share menu (copy as Markdown, download a clean offline copy, save as Summary or Full PDF), so pointing the user at the local file is often enough. `cadre show <run> --format md --json` writes the page as Markdown (including the panel-movement table) to paste into a doc or issue.
+Every page (`debate.html`, `doc.html`, `onepager.html`, `mock.html`, `files.html`) embeds Cadre's interactive viewer and carries a Share menu (copy as Markdown, download a clean offline copy, save as Summary or Full PDF), so pointing the user at the local file is often enough. `cadre show <run> --format md --json` writes the page as Markdown (including the panel-movement table) to paste into a doc or issue.
 
 A live interactive link means uploading the run. Run `cadre share` only when the user asks for a link, never on your own:
 

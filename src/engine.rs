@@ -161,6 +161,144 @@ pub fn turn<T>(
     }
 }
 
+/// A turn whose answer is free text, not JSON: no schema is sent, so the
+/// agent writes as it would for a person. An empty reply fails as bad output.
+/// Finished turns replay from disk like structured ones.
+pub fn text_turn(
+    ctx: &Ctx,
+    tag: &str,
+    p: &Participant,
+    system: &str,
+    prompt: &str,
+) -> TurnOut<String> {
+    let agent_id = p.agent.id();
+    if let Some(rec) = ctx.store.load_turn(tag, &p.label) {
+        if rec.status == "ok" {
+            if let Some(text) = rec.raw.clone().filter(|t| !t.trim().is_empty()) {
+                ctx.store.emit(json!({
+                    "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
+                    "duration_ms": rec.duration_ms, "cached": true, "degraded": false,
+                    "trimmed": false, "model": rec.model,
+                }));
+                return TurnOut {
+                    result: TurnResult::Ok(text),
+                    model: rec.model,
+                };
+            }
+        }
+    }
+    ctx.store
+        .emit(json!({"type": "turn_started", "phase": tag, "agent": agent_id, "label": p.label}));
+    let work = ctx.store.work_dir();
+    let tmp = ctx.store.tmp_dir();
+    let timeout = p
+        .agent
+        .spec
+        .timeout_secs
+        .map(Duration::from_secs)
+        .unwrap_or(ctx.timeout);
+    let req = Request {
+        tag,
+        system,
+        prompt,
+        schema: None,
+        grounded: ctx.grounded,
+        cwd: if ctx.grounded { &ctx.cwd } else { &work },
+        scratch: &tmp,
+        timeout,
+        schema_in_prompt: false,
+    };
+    let mut rec = TurnRecord {
+        status: String::new(),
+        agent: agent_id.clone(),
+        label: p.label.clone(),
+        value: None,
+        raw: None,
+        model: None,
+        error: None,
+        duration_ms: 0,
+        repaired: false,
+        trimmed: false,
+    };
+    let out = match crate::agent::ask(&p.agent, &req) {
+        Ok(reply) if !reply.text.trim().is_empty() => {
+            rec.status = "ok".into();
+            rec.raw = Some(reply.text.clone());
+            rec.model = reply.model;
+            rec.duration_ms = reply.duration_ms;
+            TurnResult::Ok(reply.text)
+        }
+        Ok(reply) => {
+            let e = AgentError::new(ErrorClass::BadOutput, "the reply was empty");
+            rec.status = "failed".into();
+            rec.model = reply.model;
+            rec.error = Some(e.clone());
+            TurnResult::Failed(e)
+        }
+        Err(e) => {
+            rec.status = "failed".into();
+            rec.error = Some(e.clone());
+            TurnResult::Failed(e)
+        }
+    };
+    ctx.store.save_turn(tag, &rec);
+    match &out {
+        TurnResult::Failed(e) => ctx.store.emit(json!({
+            "type": "turn_failed", "phase": tag, "agent": agent_id, "label": p.label,
+            "class": e.class, "message": e.message,
+        })),
+        _ => ctx.store.emit(json!({
+            "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
+            "duration_ms": rec.duration_ms, "degraded": false,
+            "repaired": false, "trimmed": false, "model": rec.model,
+        })),
+    }
+    TurnOut {
+        result: out,
+        model: rec.model,
+    }
+}
+
+/// `text_turn` for several participants at once.
+pub fn fan_out_text(
+    ctx: &Ctx,
+    tag: &str,
+    parts: &[Participant],
+    system: &str,
+    prompt_for: &(dyn Fn(&Participant) -> String + Sync),
+) -> Result<Vec<TurnOut<String>>> {
+    let ids: Vec<String> = parts.iter().map(|p| p.agent.id()).collect();
+    ctx.store
+        .emit(json!({"type": "phase_started", "phase": tag, "agents": ids}));
+    let outs: Vec<TurnOut<String>> = std::thread::scope(|s| {
+        let handles: Vec<_> = parts
+            .iter()
+            .map(|p| {
+                s.spawn(move || {
+                    let prompt = prompt_for(p);
+                    text_turn(ctx, tag, p, system, &prompt)
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| {
+                h.join().unwrap_or_else(|_| TurnOut {
+                    result: TurnResult::Failed(AgentError::new(
+                        ErrorClass::Failed,
+                        "turn panicked",
+                    )),
+                    model: None,
+                })
+            })
+            .collect()
+    });
+    ctx.store
+        .emit(json!({"type": "phase_finished", "phase": tag}));
+    check_cancel(ctx)?;
+    Ok(outs)
+}
+
 #[allow(clippy::too_many_arguments)]
 pub fn fan_out<T: Send>(
     ctx: &Ctx,

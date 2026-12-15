@@ -963,6 +963,37 @@ table.scores { width: 100%; border-collapse: collapse; font: var(--size-small)/1
   letter-spacing: 0.04em;
   margin: 1rem 0 0.55rem;
 }
+/* How it was made */
+.process .process-note { color: var(--ink-soft); margin-bottom: 0.55rem; max-width: 62ch; }
+.process ol.standings { list-style: decimal; padding-left: 1.4rem; display: grid; gap: 0.45rem; }
+.process ol.standings li { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.process .score { font-variant-numeric: tabular-nums; color: var(--ink-soft); }
+.process .fused, .process .edit-status {
+  font: 650 0.72rem/1 var(--font-ui);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 0.22rem 0.45rem;
+  border-radius: 999px;
+  border: 1px solid var(--rule);
+  color: var(--ink-soft);
+}
+.process .edit-status.applied, .process .fused { border-color: var(--for, var(--rule)); color: var(--for, var(--ink)); }
+.process .edit-status.conflict, .process .edit-status.failed { border-color: var(--against, var(--rule)); color: var(--against, var(--ink)); }
+.process ul.process-list { list-style: none; padding: 0; display: grid; gap: 0.55rem; }
+.process ul.process-list li { display: grid; gap: 0.25rem; }
+.process ul.process-list .line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
+.process ul.process-list .why { color: var(--ink-soft); }
+.process code.file { font: 0.85em/1.4 var(--font-mono, ui-monospace, monospace); }
+/* Files */
+.file-set { max-width: var(--measure); margin: 0 auto; display: grid; gap: 1.25rem; }
+.file-set .file-summary { font: var(--size-body)/1.6 var(--font-ui); color: var(--ink); }
+.file-card { border: 1px solid var(--rule); border-radius: 10px; overflow: hidden; background: var(--sheet); }
+.file-card > summary { cursor: pointer; list-style: none; display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; padding: 0.7rem 0.9rem; border-bottom: 1px solid var(--rule); background: color-mix(in oklab, var(--ink) 3%, var(--sheet)); }
+.file-card > summary::-webkit-details-marker { display: none; }
+.file-card .path { font: 650 0.92rem/1.3 var(--font-mono, ui-monospace, monospace); color: var(--ink); }
+.file-card .file-why { flex-basis: 100%; font: var(--size-small)/1.45 var(--font-ui); color: var(--ink-soft); }
+.file-card pre { margin: 0; padding: 0.9rem 1rem; overflow-x: auto; font: 0.85rem/1.5 var(--font-mono, ui-monospace, monospace); white-space: pre; tab-size: 4; }
+.file-card .copy-file { margin-left: auto; font: 600 0.78rem/1 var(--font-ui); padding: 0.35rem 0.6rem; border-radius: 6px; border: 1px solid var(--rule); background: var(--sheet); color: var(--ink); cursor: pointer; }
 
 /* Transcript turns */
 .transcript-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.6rem; margin-bottom: 0.85rem; font-family: var(--font-ui); }
@@ -1158,6 +1189,7 @@ summary.p-line:hover { background: color-mix(in oklab, var(--ink) 6%, transparen
 .screen-tab-btn[aria-selected="true"] { background: var(--decided); border-color: color-mix(in oklab, var(--ask) 45%, var(--decided)); color: var(--ink); }
 
 .mock-board { display: grid; grid-template-columns: minmax(0, 1fr) 19rem; gap: 2.5rem; align-items: start; padding-bottom: 4rem; }
+.mock-board.mock-process { display: block; margin-top: -2rem; }
 .stage { padding: 0.25rem 0 1rem; overflow-x: auto; }
 .scroll-hint { display: none; margin: 0 0 0.75rem; font: var(--size-small)/1.4 var(--font-ui); color: var(--ink-soft); }
 .margin { display: grid; gap: 1rem; padding-top: 0.25rem; }
@@ -2246,7 +2278,7 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
         ]);
         pillWrap.appendChild(pill);
       } else {
-        var hintText = state.bundle.kind === "onepager"
+        var hintText = (state.bundle.kind === "onepager" || state.bundle.kind === "doc")
           ? "Click any agent to spotlight their perspectives and differing views"
           : "Click any agent to spotlight their arguments and turns";
         pillWrap.appendChild(el("span", { className: "spotlight-hint", text: hintText }));
@@ -2988,6 +3020,8 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
       }
       board.appendChild(details);
     }
+    var proc = renderProcess(bundle);
+    if (proc) board.appendChild(proc);
   }
 
   function renderOnePager(app, bundle) {
@@ -3162,6 +3196,127 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
       ]));
     }
 
+    var decisionProc = renderProcess(bundle);
+    if (decisionProc) board.appendChild(decisionProc);
+
+    app.appendChild(board);
+    head.dialogs.forEach(function (d) { app.appendChild(d); });
+    applySpotlightDom();
+  }
+
+  // ---------- How it was made (provenance and dissent) ----------
+
+  var STOP_WORDS = {
+    passed: "every check passed",
+    cap: "the round limit was reached",
+    unchanged: "a fix changed nothing",
+    fix_failed: "the fix failed",
+    no_rounds: "no fix rounds were allowed"
+  };
+  var EDIT_WORDS = { applied: "Applied", rejected: "Rejected", conflict: "Conflict", failed: "Could not apply" };
+
+  function renderProcess(bundle) {
+    var pr = bundle.process;
+    if (!pr) return null;
+    var standings = pr.standings || [];
+    var sources = pr.provenance || [];
+    var overruled = pr.overruled || [];
+    var edits = pr.edits || [];
+    var rounds = pr.rounds && pr.rounds.used > 0 ? pr.rounds : null;
+    if (!standings.length && !sources.length && !overruled.length && !edits.length && !pr.parent && !rounds) return null;
+    var count = sources.length + overruled.length + edits.length;
+    var details = el("details", { className: "panel-notes process", id: "process" }, [
+      el("summary", null, [
+        el("span", { text: "How it was made" + (count ? " (" + count + ")" : "") }),
+        safeSvgNode(CHEVRON_SVG)
+      ])
+    ]);
+    if (pr.parent) {
+      var par = el("p", { className: "process-note" }, [document.createTextNode("A revision of run " + pr.parent + (pr.feedback ? ", for this feedback: " : "."))]);
+      if (pr.feedback) par.appendChild(renderInline(pr.feedback));
+      details.appendChild(par);
+    }
+    if (standings.length) {
+      details.appendChild(el("h3", { text: "Ranking" }));
+      details.appendChild(el("p", { className: "process-note", text: "Each agent ranked the others' drafts without knowing who wrote which; the lead merged the top-ranked." }));
+      details.appendChild(el("ol", { className: "standings" }, standings.map(function (st) {
+        return el("li", { className: "spot-item", dataset: { spotAgents: st.label } }, [
+          whoChip(bundle, st.label, { clickable: true }),
+          el("span", { className: "score", text: st.score + (st.score === 1 ? " point" : " points") }),
+          st.fused ? el("span", { className: "fused", text: "merged" }) : null
+        ]);
+      })));
+    }
+    if (rounds) {
+      details.appendChild(el("p", { className: "process-note", text: "Fix rounds: " + rounds.used + " of at most " + rounds.max + "; stopped because " + (STOP_WORDS[rounds.stop] || "it finished") + "." }));
+    }
+    if (sources.length) {
+      details.appendChild(el("h3", { text: "Where it came from" }));
+      details.appendChild(el("ul", { className: "process-list" }, sources.map(function (src) {
+        return el("li", { className: "spot-item", dataset: { spotAgents: (src.by || []).join(",") } }, [
+          el("div", { className: "line" }, [renderInline(src.element)].concat((src.by || []).map(function (l) { return whoChip(bundle, l, {}); })))
+        ]);
+      })));
+    }
+    if (overruled.length) {
+      details.appendChild(el("h3", { text: "Overruled by the lead" }));
+      details.appendChild(el("ul", { className: "process-list" }, overruled.map(function (o) {
+        return el("li", { className: "spot-item", dataset: { spotAgents: (o.by || []).join(",") } }, [
+          el("div", { className: "line" }, (o.by || []).map(function (l) { return whoChip(bundle, l, {}); }).concat([renderInline(o.view)])),
+          o.why ? el("p", { className: "why" }, renderInline(o.why)) : null
+        ]);
+      })));
+    }
+    if (edits.length) {
+      details.appendChild(el("h3", { text: "Edits" }));
+      details.appendChild(el("ul", { className: "process-list" }, edits.map(function (e) {
+        var line = [
+          el("span", { className: "edit-status " + e.status, text: EDIT_WORDS[e.status] || e.status }),
+          el("span", { text: e.id }),
+          whoChip(bundle, e.by, {})
+        ];
+        if (e.file) line.push(el("code", { className: "file", text: e.file }));
+        return el("li", { className: "spot-item", dataset: { spotAgents: e.by } }, [
+          el("div", { className: "line" }, line),
+          e.why ? el("p", { className: "why" }, renderInline(e.why)) : null,
+          e.reason ? el("p", { className: "why" }, renderInline(e.reason)) : null
+        ]);
+      })));
+    }
+    return details;
+  }
+
+  // ---------- Files Renderer ----------
+
+  function renderFiles(app, bundle) {
+    document.body.dataset.kind = "onepager";
+    var fs = bundle.files.content || {};
+    var head = makeHeader(bundle, true);
+    app.appendChild(head.header);
+    var board = el("main", { className: "board" });
+    var warn = renderRemainingFailures(bundle);
+    if (warn) board.appendChild(warn);
+    var set = el("div", { className: "file-set", id: "files" });
+    if (fs.summary && fs.summary.trim()) set.appendChild(el("p", { className: "file-summary" }, renderInline(fs.summary)));
+    (fs.files || []).forEach(function (f) {
+      var pre = el("pre", null, el("code", { text: f.content || "" }));
+      var copy = el("button", { type: "button", className: "copy-file", text: "Copy" });
+      copy.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        copyText(f.content || "", function () { copy.textContent = "Copied"; setTimeout(function () { copy.textContent = "Copy"; }, 1400); }, function () { copy.textContent = "Could not copy"; });
+      });
+      var summaryKids = [el("span", { className: "path", text: f.path })];
+      (f.by || []).forEach(function (l) { summaryKids.push(whoChip(bundle, l, {})); });
+      summaryKids.push(copy);
+      if (f.why && f.why.trim()) summaryKids.push(el("span", { className: "file-why" }, renderInline(f.why)));
+      set.appendChild(el("details", { className: "file-card spot-item", open: true, dataset: { spotAgents: (f.by || []).join(",") } }, [
+        el("summary", null, summaryKids),
+        pre
+      ]));
+    });
+    board.appendChild(set);
+    var proc = renderProcess(bundle);
+    if (proc) board.appendChild(proc);
     app.appendChild(board);
     head.dialogs.forEach(function (d) { app.appendChild(d); });
     applySpotlightDom();
@@ -3321,6 +3476,8 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
     ]);
 
     app.appendChild(board);
+    var mockProc = renderProcess(bundle);
+    if (mockProc) app.appendChild(el("div", { className: "mock-board mock-process" }, mockProc));
     head.dialogs.forEach(function (d) { app.appendChild(d); });
     showScreen(state.screen, false);
   }
@@ -3455,8 +3612,10 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
 
     if (bundle.kind === "debate" && bundle.debate) {
       renderDebate(app, bundle);
-    } else if (bundle.kind === "onepager" && bundle.onepager) {
+    } else if ((bundle.kind === "onepager" || bundle.kind === "doc") && bundle.onepager) {
       renderOnePager(app, bundle);
+    } else if (bundle.kind === "files" && bundle.files) {
+      renderFiles(app, bundle);
     } else if (bundle.kind === "mock" && bundle.mock) {
       renderMock(app, bundle);
     } else {

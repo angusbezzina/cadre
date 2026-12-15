@@ -10,7 +10,7 @@ Cadre runs independent models through **blind openings**, **anonymised rebuttals
 
 - **Structured reasoning, not groupthink** — models answer in isolation before critiquing anonymised positions, showing who held, revised, or conceded.
 - **Uses what you already have** — no daemon, database, or separate account; Cadre invokes your signed-in agent CLIs alongside local model servers and hosted APIs.
-- **Decision-ready artifacts** — concise terminal briefs, self-contained interactive HTML reports, decision one-pagers, UI mocks, and Beads epics.
+- **Decision-ready artifacts** — concise terminal briefs, self-contained interactive HTML reports, documents of any kind, decision one-pagers, UI mocks, file sets, and Beads epics — or your own recipes.
 - **Safe by default** — agents run isolated with tools disabled and local project instructions skipped unless you explicitly opt in.
 
 ## Contents
@@ -53,8 +53,17 @@ With no roster configured, Cadre automatically picks your installed `claude`, `c
 # Argue a trade-off and score the reasoning
 cadre debate "Monolith or microservices for a three-person startup?"
 
-# Produce a decision memo (Markdown or self-contained HTML)
-cadre collab onepager "Spike: passkeys as primary sign-in" --format html --out .
+# Write any document together (a doc is the default recipe)
+cadre collab "Release notes for v2 from this changelog" --context CHANGELOG.md --out .
+
+# Improve a file you already have: targeted edits, untouched text kept verbatim
+cadre collab doc "Tighten this README for new users" --from README.md --out edited
+
+# Produce a decision memo (self-contained HTML; --format md for Markdown)
+cadre collab onepager "Spike: passkeys as primary sign-in" --out .
+
+# Revise a finished run from your feedback
+cadre collab revise last "Shorter, and say who decides by Friday"
 
 # Draft an interactive offline UI mock (web, desktop, or mobile frame)
 cadre collab mock "Settings page with a danger zone" --shell web --out .
@@ -177,13 +186,23 @@ Replies enforce word limits to stay concise. Re-render any finished run with `ca
 
 ### Collaborate
 
-Collaboration runs a four-stage pipeline: **Draft** (blind) → **Critique** (anonymised peer review) → **Synthesis** (merged by `--lead`, default first in roster) → **Check** (peer + automated checks, with at most one fix pass).
+Collaboration runs a pipeline shaped by research on multi-agent writing:
+
+1. **Draft** — every agent writes blind, in plain prose (no JSON while writing).
+2. **Critique and rank** — each agent reviews the others' anonymised drafts against the recipe's checklist and ranks them, in a shuffled order.
+3. **Fuse** — the lead (`--lead`, default first in roster) merges the top-ranked drafts and records each view it overrules and why; a conversion step then structures the merge into the recipe's schema.
+4. **Check** — the agents other than the lead judge the checklist and cadre runs its own checks; up to `--rounds` fix rounds (default 1, at most 3) stop early when the checks pass or a fix changes nothing.
+
+With `--from FILE`, agents instead propose targeted search/replace edits to your file, vote on each other's, and the lead picks; text no edit touches stays byte for byte, and conflicting or unappliable edits are listed. `cadre collab revise <run> "feedback"` runs one more critique-and-revision pass as a new run linked to the old one. Every page shows how it was made: the ranking, where each part came from, the views the lead overruled, and the edits.
 
 | Recipe | Output |
 | --- | --- |
-| `onepager` | Decision memo with answer first, attributed rationale, overruled opinions, and next steps (`--format md` or offline `html`). |
+| `doc` (default) | Any document — README, RFC, email, release notes — as `doc.html` (`--format md` for `doc.md`); with `--from`, your file edited in place under `out/`. |
+| `onepager` | Decision memo with answer first, attributed rationale, overruled opinions, and next steps (`onepager.html`, or `--format md`). |
 | `mock` | Self-contained `mock.html` with tabbed screens inside sandboxed viewports (`--shell web\|desktop\|mobile`), light/dark, zero external requests. |
 | `epic` | `epic.json`, `epic.md`, and `apply.sh`. Preview with `cadre apply <run>`, or create the epic, tasks, and dependencies in [bd](https://github.com/gastownhall/beads) (Beads) with `--yes`. |
+| `files` | A set of files (scripts, configs, SVGs, small code changes) written only under `--out` — never through `..`, an absolute path or a symlink, and never run — with a page listing each file and who wrote it. |
+| your own | A folder with `recipe.toml` in `~/.config/cadre/recipes/<name>` or `./.cadre/recipes/<name>`: description, guidance, checklist, required sections and word limits. `cadre recipes` lists them; `cadre recipes export <name>` starts one. See [docs/recipes.md](docs/recipes.md). |
 
 ### Safety by default
 
