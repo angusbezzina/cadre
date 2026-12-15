@@ -324,7 +324,7 @@ pub fn render_run(dir: &Path, need_html: bool) -> Result<Rendered> {
         });
     }
     let name = result["recipe"].as_str().unwrap_or("");
-    let recipe = recipes::get(name)
+    let recipe = recipes::for_run(dir, name)
         .ok_or_else(|| exit(USAGE, format!("run {} has no page", dir.display())))?;
     let content = read_json(&dir.join("out").join("content.json"))?;
     let opts = EmitOpts::for_run(dir, &result, Format::Html, None);
@@ -389,7 +389,7 @@ pub fn rerender(dir: &Path) -> Result<Vec<PathBuf>> {
         return Ok(written);
     }
     let name = result["recipe"].as_str().unwrap_or("");
-    let Some(recipe) = recipes::get(name) else {
+    let Some(recipe) = recipes::for_run(dir, name) else {
         return Ok(written);
     };
     let Ok(content) = read_json(&dir.join("out").join("content.json")) else {

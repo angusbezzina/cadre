@@ -4,6 +4,7 @@ mod collab;
 mod config;
 mod debate;
 mod discover;
+mod edits;
 mod engine;
 mod exit;
 mod icons;
@@ -27,7 +28,7 @@ use exit::{exit, NO_AGENTS, USAGE};
 use limits::Length;
 use serde_json::{json, Value};
 use std::io::{IsTerminal, Read};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use store::{CollabInputs, ContextDoc, DebateInputs, RunInputs, Store};
 
 #[derive(Parser)]
@@ -63,9 +64,9 @@ enum Cmd {
         after_help = "Examples:\n  cadre debate \"Monorepo or polyrepo for three services?\"\n  cadre debate - --agents claude,codex --rounds 2 --json < question.md"
     )]
     Debate(DebateArgs),
-    /// Collaborate on an artifact: onepager, mock or epic
+    /// Collaborate on any artifact: a document (the default), onepager, mock, epic, files or one of your recipes
     #[command(
-        after_help = "Examples:\n  cadre collab onepager \"Should we move sign-in to passkeys?\" --format html --out .\n  cadre collab onepager \"...\" --template ~/cadre-templates/onepager.html\n  cadre collab mock \"Billing settings with a danger zone\" --shell web --out .\n  cadre collab epic \"Offline mode\" && cadre apply last --yes"
+        after_help = "Recipes: doc (the default when none is named), onepager, mock, epic, files, and any folder in ~/.config/cadre/recipes or ./.cadre/recipes (`cadre recipes`).\n\nExamples:\n  cadre collab \"Write release notes for v2 from the changelog\" --context CHANGELOG.md\n  cadre collab doc \"Tighten this README for new users\" --from README.md --out out\n  cadre collab onepager \"Should we move sign-in to passkeys?\" --out .\n  cadre collab mock \"Billing settings with a danger zone\" --shell web --out .\n  cadre collab files \"A Makefile and CI workflow for this crate\" --out ci\n  cadre collab epic \"Offline mode\" && cadre apply last --yes\n  cadre collab revise last \"Shorter, and lead with the install step\"\n  cadre collab onepager \"...\" --rounds 3 --format md"
     )]
     Collab(CollabArgs),
     /// Create a collab epic's issues with bd (prints the plan unless --yes)
@@ -134,6 +135,14 @@ enum Cmd {
         #[arg(long, default_value_t = 20)]
         limit: usize,
     },
+    /// List the recipes collab can make, or export one as a folder to start your own
+    #[command(
+        after_help = "A recipe folder holds recipe.toml (describe, guidance, checks, sections, word limits) and an optional template.html. See docs/recipes.md.\n\nExamples:\n  cadre recipes\n  cadre recipes export release-notes        writes ./.cadre/recipes/release-notes\n  cadre collab release-notes \"Notes for v2.1\" --context CHANGELOG.md"
+    )]
+    Recipes {
+        #[command(subcommand)]
+        sub: Option<RecipesCmd>,
+    },
     /// Print a JSON Schema for cadre's output
     Schema { name: SchemaName },
     /// A short usage guide for agents (hooks, skills, system prompts)
@@ -155,6 +164,20 @@ enum Cmd {
 enum TemplatesCmd {
     /// Write onepager.html and mock.html into DIR (default ./cadre-templates)
     Export {
+        dir: Option<PathBuf>,
+        /// Overwrite files that already exist
+        #[arg(long)]
+        force: bool,
+    },
+}
+
+#[derive(Subcommand)]
+enum RecipesCmd {
+    /// Write a recipe folder NAME, starting from the built-in doc recipe
+    Export {
+        name: String,
+        /// The folder to write it in (default ./.cadre/recipes)
+        #[arg(long)]
         dir: Option<PathBuf>,
         /// Overwrite files that already exist
         #[arg(long)]
@@ -284,16 +307,21 @@ struct RerunArgs {
 
 #[derive(Args)]
 struct CollabArgs {
-    /// onepager, mock or epic
-    recipe: String,
-    /// The brief; `-` or nothing reads it from stdin
-    brief: Option<String>,
+    /// [RECIPE] BRIEF: a recipe (default doc) and the brief (`-` or nothing reads stdin); or `revise RUN FEEDBACK`
+    #[arg(num_args = 0..=3, value_name = "ARGS")]
+    args: Vec<String>,
     #[command(flatten)]
     common: Common,
+    /// Start from an existing file instead of a blank page (`-` reads stdin); agents propose edits to it (doc, user recipes; repeatable for files)
+    #[arg(long)]
+    from: Vec<PathBuf>,
+    /// The most fix rounds after the checks (0 to 3; default 1, or collab_rounds in config). Stops early when the checks pass
+    #[arg(long)]
+    rounds: Option<u32>,
     /// The agent that merges the drafts (default: first in the roster)
     #[arg(long)]
     lead: Option<String>,
-    /// One-pager format
+    /// The page's format: html (default) or md
     #[arg(long)]
     format: Option<Format>,
     /// One-pager mode: auto (default), decision (decision memo) or artifact (finished copy)
@@ -302,7 +330,7 @@ struct CollabArgs {
     /// Allow substituting another usable agent outside the roster when a draft fails
     #[arg(long)]
     substitute: bool,
-    /// Render into your own HTML template (onepager or mock)
+    /// Render into your own HTML template (doc, onepager, mock or a user recipe)
     #[arg(long)]
     template: Option<PathBuf>,
     /// The mock's frame: a web app, a desktop app or a mobile app
@@ -421,6 +449,7 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
             &Config::load()?,
         ),
         Cmd::Runs { limit } => cmd_runs(limit, json),
+        Cmd::Recipes { sub } => cmd_recipes(sub, json),
         Cmd::Schema { name } => {
             println!("{}", serde_json::to_string_pretty(&output_schema(name))?);
             Ok(0)
@@ -558,19 +587,96 @@ fn finish_debate(cfg: &Config, store: &Store, inputs: &DebateInputs, json: bool)
     Ok(code)
 }
 
+/// The recipe a name means: a built-in, else a user recipe folder.
+fn find_recipe(
+    name: &str,
+) -> Result<(
+    &'static dyn recipes::Recipe,
+    Option<recipes::data::RecipeDef>,
+)> {
+    if let Some(r) = recipes::get(name) {
+        return Ok((r, None));
+    }
+    match recipes::data::find(name)? {
+        Some(def) => Ok((def.leak(), Some(def))),
+        None => {
+            let (mine, _) = recipes::data::list();
+            let mut names: Vec<String> = recipes::NAMES.iter().map(|n| n.to_string()).collect();
+            names.extend(mine.into_iter().map(|d| d.name));
+            Err(exit(
+                USAGE,
+                format!(
+                    "unknown recipe `{name}`; choose one of: {} (or give only a brief for a doc)",
+                    names.join(", ")
+                ),
+            ))
+        }
+    }
+}
+
+/// The files to start from: each one's name (relative to the folder when it
+/// is inside it) and text, and where it is.
+fn read_from(paths: &[PathBuf], cwd: &Path) -> Result<(Vec<ContextDoc>, Vec<PathBuf>)> {
+    let mut docs = Vec::new();
+    let mut at = Vec::new();
+    for p in paths {
+        if p.as_os_str() == "-" {
+            let mut text = String::new();
+            std::io::stdin().read_to_string(&mut text)?;
+            docs.push(ContextDoc {
+                name: "draft.md".into(),
+                text,
+            });
+            continue;
+        }
+        let text = std::fs::read_to_string(p)
+            .with_context(|| format!("reading --from {}", p.display()))?;
+        let abs = std::fs::canonicalize(p).unwrap_or_else(|_| cwd.join(p));
+        let real_cwd = std::fs::canonicalize(cwd).unwrap_or_else(|_| cwd.to_path_buf());
+        let name = abs
+            .strip_prefix(&real_cwd)
+            .ok()
+            .map(|r| r.to_string_lossy().to_string())
+            .filter(|r| edits::safe_rel(r).is_ok())
+            .unwrap_or_else(|| {
+                p.file_name()
+                    .map(|n| n.to_string_lossy().to_string())
+                    .unwrap_or_else(|| "draft.md".into())
+            });
+        if docs.iter().any(|d: &ContextDoc| d.name == name) {
+            return Err(exit(USAGE, format!("--from {name} is given twice")));
+        }
+        docs.push(ContextDoc { name, text });
+        at.push(abs);
+    }
+    Ok((docs, at))
+}
+
 fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
     guard_depth()?;
+    if a.args.first().map(String::as_str) == Some("revise") {
+        return cmd_revise(a, json);
+    }
     let cfg = Config::load()?;
-    let recipe = recipes::get(&a.recipe).ok_or_else(|| {
-        exit(
-            USAGE,
-            format!(
-                "unknown recipe `{}`; choose one of: {}",
-                a.recipe,
-                recipes::NAMES.join(", ")
-            ),
-        )
-    })?;
+    // `collab BRIEF` is a doc; `collab RECIPE [BRIEF]` names the recipe.
+    let (name, brief_arg) = match a.args.as_slice() {
+        [] => ("doc".to_string(), None),
+        [one]
+            if recipes::get(one).is_some()
+                || (recipes::data::looks_like_name(one) && recipes::data::find(one)?.is_some()) =>
+        {
+            (one.clone(), None)
+        }
+        [one] => ("doc".to_string(), Some(one.clone())),
+        [r, b] => (r.clone(), Some(b.clone())),
+        _ => {
+            return Err(exit(
+                USAGE,
+                "give a recipe and a brief, or only a brief; quote a brief with spaces",
+            ))
+        }
+    };
+    let (recipe, custom) = find_recipe(&name)?;
     let template = a
         .template
         .or_else(|| {
@@ -598,12 +704,51 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
     if a.mode.is_some() && recipe.name() != "onepager" {
         return Err(exit(USAGE, "--mode applies to `collab onepager`"));
     }
+    if !a.from.is_empty() && !recipe.edits_files() {
+        return Err(exit(
+            USAGE,
+            format!(
+                "--from applies to doc, files and your own recipes; {} starts from a blank page",
+                recipe.name()
+            ),
+        ));
+    }
+    if a.from.len() > 1 && recipe.name() != "files" {
+        return Err(exit(
+            USAGE,
+            "give one --from file, or use `collab files` for several",
+        ));
+    }
+    let rounds = a.rounds.or(cfg.collab_rounds);
+    if let Some(r) = rounds {
+        if r > collab::MAX_ROUNDS {
+            return Err(exit(
+                USAGE,
+                format!("--rounds {r} is over the limit of {}", collab::MAX_ROUNDS),
+            ));
+        }
+    }
     let format = if template.is_some() {
         Format::Html
     } else {
         a.format.unwrap_or(cfg.format)
     };
-    let mut brief = read_input(a.brief, "brief")?;
+    let cwd = std::env::current_dir()?;
+    let (from, from_paths) = read_from(&a.from, &cwd)?;
+    if from.iter().any(|d| d.name == "draft.md") && brief_arg.is_none() {
+        return Err(exit(USAGE, "with --from -, give the brief as an argument"));
+    }
+    let mut brief = if brief_arg.is_none() && !from.is_empty() && std::io::stdin().is_terminal() {
+        format!(
+            "Improve {} for its readers.",
+            from.iter()
+                .map(|d| d.name.as_str())
+                .collect::<Vec<_>>()
+                .join(", ")
+        )
+    } else {
+        read_input(brief_arg.clone(), "brief")?
+    };
     if let Some(sh) = a.shell {
         let (name, what) = match sh {
             ShellArg::Web => ("web", "a web app in a browser"),
@@ -611,6 +756,10 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
             ShellArg::Mobile => ("mobile", "a phone app"),
         };
         brief.push_str(&format!("\n\nMock it as {what}: set shell to {name}."));
+    }
+    let out = a.out.map(|o| cwd.join(o));
+    if let Some(dest) = &out {
+        guard_sources(dest, recipe, &from, &from_paths)?;
     }
     let (roster, roster_source) = resolve_roster(&cfg, &a.common.agents)?;
     let lead = a
@@ -625,19 +774,244 @@ fn cmd_collab(a: CollabArgs, json: bool) -> Result<i32> {
         agents: roster,
         lead,
         grounded: a.common.grounded,
-        cwd: std::env::current_dir()?,
+        cwd,
         timeout_secs: a.common.timeout.unwrap_or(cfg.timeout_secs),
         format,
         template: template.map(|t| std::fs::canonicalize(&t).unwrap_or(t)),
-        out: a
-            .out
-            .map(|o| std::env::current_dir().map(|c| c.join(&o)).unwrap_or(o)),
+        out,
         mode: a.mode,
         substitute: a.substitute,
         roster_source: Some(roster_source.into()),
+        rounds,
+        from,
+        from_paths,
+        parent: None,
+        feedback: None,
+        previous: None,
+        parent_labels: Default::default(),
+        custom,
     };
     let store = Store::create(&RunInputs::Collab(inputs.clone()), json)?;
     finish_collab(&cfg, &store, &inputs, json)
+}
+
+/// Refuses an --out that would write over a --from file: cadre never changes
+/// its sources.
+fn guard_sources(
+    dest: &Path,
+    recipe: &dyn recipes::Recipe,
+    from: &[ContextDoc],
+    at: &[PathBuf],
+) -> Result<()> {
+    let real_dest = std::fs::canonicalize(dest).unwrap_or_else(|_| dest.to_path_buf());
+    for (d, src) in from.iter().zip(at) {
+        let lands = if recipe.name() == "files" {
+            real_dest.join(&d.name)
+        } else {
+            real_dest.join(Path::new(&d.name).file_name().unwrap_or_default())
+        };
+        if &lands == src {
+            return Err(exit(
+                USAGE,
+                format!(
+                    "--out {} would write over --from {}; cadre never changes its sources, so give --out another folder",
+                    dest.display(),
+                    d.name
+                ),
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// `collab revise RUN FEEDBACK`: one more critique-and-revision pass over a
+/// finished collab, as a new run that names the one it revises. The old run
+/// is only read.
+fn cmd_revise(a: CollabArgs, json: bool) -> Result<i32> {
+    let cfg = Config::load()?;
+    let run = a.args.get(1).cloned().ok_or_else(|| {
+        exit(
+            USAGE,
+            "give the run to revise: `cadre collab revise <run> \"feedback\"`",
+        )
+    })?;
+    if !a.from.is_empty() || a.mode.is_some() || a.shell.is_some() {
+        return Err(exit(
+            USAGE,
+            "--from, --mode and --shell do not apply to a revision; it starts from the run's result",
+        ));
+    }
+    let dir = store::resolve(&run)?;
+    let run_json: Value = serde_json::from_str(&std::fs::read_to_string(dir.join("run.json"))?)?;
+    let result: Value = serde_json::from_str(
+        &std::fs::read_to_string(dir.join("result.json")).map_err(|_| {
+            exit(
+                USAGE,
+                format!(
+                    "run {} has no result yet; `cadre resume {run}` finishes it",
+                    dir.display()
+                ),
+            )
+        })?,
+    )?;
+    let mut inputs = match serde_json::from_value::<RunInputs>(run_json["inputs"].clone())
+        .map_err(|e| exit(USAGE, format!("run {} cannot be read: {e}", dir.display())))?
+    {
+        RunInputs::Collab(c) => c,
+        RunInputs::Debate(_) => {
+            return Err(exit(
+                USAGE,
+                "a debate cannot be revised; `cadre rerun` runs it again",
+            ))
+        }
+    };
+    let feedback = read_input(a.args.get(2).cloned(), "feedback")?;
+    let content: Value = serde_json::from_str(&std::fs::read_to_string(
+        dir.join("out").join("content.json"),
+    )?)?;
+    let parent_id = run_json["id"].as_str().unwrap_or(&run).to_string();
+    // An edited file is revised the same way: edits against it as it now reads.
+    if !inputs.from.is_empty() {
+        let mut files: Vec<ContextDoc> = inputs.from.clone();
+        if inputs.recipe == "files" {
+            for f in content["files"].as_array().into_iter().flatten() {
+                let (Some(path), Some(text)) = (f["path"].as_str(), f["content"].as_str()) else {
+                    continue;
+                };
+                match files.iter_mut().find(|d| d.name == path) {
+                    Some(d) => d.text = text.to_string(),
+                    None => files.push(ContextDoc {
+                        name: path.to_string(),
+                        text: text.to_string(),
+                    }),
+                }
+            }
+        } else if let Some(text) = content["text"].as_str() {
+            if let Some(d) = files.first_mut() {
+                d.text = text.to_string();
+            }
+        }
+        inputs.from = files;
+        inputs.previous = None;
+    } else {
+        inputs.previous = Some(content);
+    }
+    inputs.parent = Some(parent_id.clone());
+    inputs.feedback = Some(feedback);
+    inputs.parent_labels = result["participants"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|p| {
+            Some((
+                p["agent"].as_str()?.to_string(),
+                p["label"].as_str()?.to_string(),
+            ))
+        })
+        .collect();
+    if !a.common.agents.is_empty() {
+        let (r, src) = resolve_roster(&cfg, &a.common.agents)?;
+        inputs.agents = r;
+        inputs.roster_source = Some(src.into());
+    }
+    match a.lead {
+        Some(l) if !inputs.agents.contains(&l) => {
+            return Err(exit(
+                USAGE,
+                format!(
+                    "--lead {l} is not one of the agents: {}",
+                    inputs.agents.join(", ")
+                ),
+            ))
+        }
+        Some(l) => inputs.lead = l,
+        None if !inputs.agents.contains(&inputs.lead) => inputs.lead = inputs.agents[0].clone(),
+        None => {}
+    }
+    if let Some(r) = a.rounds {
+        if r > collab::MAX_ROUNDS {
+            return Err(exit(
+                USAGE,
+                format!("--rounds {r} is over the limit of {}", collab::MAX_ROUNDS),
+            ));
+        }
+        inputs.rounds = Some(r);
+    }
+    if let Some(f) = a.format {
+        inputs.format = f;
+    }
+    if let Some(t) = a.template {
+        inputs.template = Some(std::fs::canonicalize(&t).unwrap_or(t));
+        inputs.format = Format::Html;
+    } else if inputs.template.as_ref().is_some_and(|t| !t.exists()) {
+        inputs.template = None;
+    }
+    if a.common.grounded {
+        inputs.grounded = true;
+    }
+    if let Some(t) = a.common.timeout {
+        inputs.timeout_secs = t;
+    }
+    if !a.common.context.is_empty() {
+        inputs.context.extend(read_context(&a.common.context)?);
+    }
+    inputs.substitute = inputs.substitute || a.substitute;
+    inputs.out = a
+        .out
+        .map(|o| std::env::current_dir().map(|c| c.join(&o)).unwrap_or(o));
+    let store = Store::create(&RunInputs::Collab(inputs.clone()), json)?;
+    store.note(format!("a revision of {parent_id}"));
+    finish_collab(&cfg, &store, &inputs, json)
+}
+
+fn cmd_recipes(sub: Option<RecipesCmd>, json: bool) -> Result<i32> {
+    match sub {
+        None => {
+            let (mine, errors) = recipes::data::list();
+            let mut rows: Vec<Value> = recipes::NAMES
+                .iter()
+                .map(|n| {
+                    let r = recipes::get(n).expect("built-in");
+                    json!({"name": n, "scope": "built-in", "describe": r.describe(), "from": r.edits_files()})
+                })
+                .collect();
+            for d in &mine {
+                rows.push(json!({"name": d.name, "scope": d.scope, "describe": d.describe, "from": true, "source": d.source}));
+            }
+            let v = json!({"schemaVersion": store::SCHEMA_VERSION, "recipes": rows, "errors": errors, "dirs": recipes::data::dirs().iter().map(|(d, s)| json!({"dir": d, "scope": s})).collect::<Vec<_>>()});
+            print(&v, json, || {
+                for r in &rows {
+                    println!(
+                        "{:<16} {:<9} {}",
+                        r["name"].as_str().unwrap_or(""),
+                        r["scope"].as_str().unwrap_or(""),
+                        r["describe"].as_str().unwrap_or("")
+                    );
+                }
+                for e in &errors {
+                    println!("! {e}");
+                }
+                println!("\nYour recipes live in:");
+                for (d, s) in recipes::data::dirs() {
+                    println!("  {s:<8} {}", d.display());
+                }
+                println!("Start one with `cadre recipes export <name>`.");
+            });
+            Ok(if errors.is_empty() { 0 } else { USAGE })
+        }
+        Some(RecipesCmd::Export { name, dir, force }) => {
+            let root = dir.unwrap_or_else(|| PathBuf::from(".cadre").join("recipes"));
+            let files = recipes::data::export(&root, &name, force)?;
+            let v = json!({"schemaVersion": store::SCHEMA_VERSION, "recipe": name, "files": files});
+            print(&v, json, || {
+                for f in &files {
+                    println!("{}", f.display());
+                }
+                println!("\nEdit recipe.toml, then run `cadre collab {name} \"<brief>\"`.");
+            });
+            Ok(0)
+        }
+    }
 }
 
 fn finish_collab(cfg: &Config, store: &Store, inputs: &CollabInputs, json: bool) -> Result<i32> {
@@ -896,12 +1270,18 @@ fn cmd_show(
     }
     if format.is_some() || template.is_some() {
         let recipe = v["recipe"].as_str().unwrap_or("");
-        if !(recipe == "onepager" || recipe == "mock")
-            || (template.is_some() && format == Some(Format::Md))
+        let r = recipes::for_run(&dir, recipe).ok_or_else(|| {
+            exit(
+                USAGE,
+                format!("run {} uses an unknown recipe `{recipe}`", dir.display()),
+            )
+        })?;
+        if recipe == "epic"
+            || (template.is_some() && (format == Some(Format::Md) || recipe == "files"))
         {
             return Err(exit(
                 USAGE,
-                "--format applies to debate, one-pager and mock runs, and --template to one-pager and mock pages in HTML",
+                "--format applies to debate and page runs (not epics), and --template to doc, one-pager, mock and user-recipe pages in HTML",
             ));
         }
         if let Some(t) = &template {
@@ -914,12 +1294,11 @@ fn cmd_show(
         let opts = recipes::EmitOpts::for_run(&dir, &v, format.unwrap_or(Format::Html), template);
         let dest = out.unwrap_or_else(|| dir.join("out"));
         std::fs::create_dir_all(&dest)?;
-        let r = recipes::get(recipe).expect("built-in");
         let files = if opts.format == Format::Md {
             let md = r
                 .markdown(&content, &opts)
                 .ok_or_else(|| exit(USAGE, format!("a {recipe} has no Markdown form")))?;
-            let path = dest.join(format!("{recipe}.md"));
+            let path = dest.join(format!("{}.md", r.stem()));
             std::fs::write(&path, md)?;
             vec![path]
         } else {
@@ -1336,7 +1715,7 @@ fn cmd_init(force: bool, json: bool) -> Result<i32> {
         }
         None => text.push_str("# judge = \"claude\"   # or \"panel\"\n"),
     }
-    text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"md\"     # one-pager format: md or html\n# templates_dir = \"~/cadre-templates\"   # your onepager.html and mock.html (cadre templates export)\n\n");
+    text.push_str("rounds = 1\ntimeout_secs = 600\nformat = \"html\"   # collab pages: html, or md for Markdown\n# collab_rounds = 1   # most fix rounds after a collab's checks (0 to 3)\n# templates_dir = \"~/cadre-templates\"   # your onepager.html and mock.html (cadre templates export)\n\n");
     text.push_str("# How much of a debate's result to show: short (the decision and its paragraph, three\n# arguments, one counterargument), page (the whole brief and the scores) or full (every turn too).\n# length = \"page\"\n\n");
     text.push_str("# Word limits for debate answers, and how many items a list may hold. An answer over\n# a limit is sent back once, then cut at a sentence. 0 turns a limit off. These are the\n# defaults; uncomment one to change it, or use `--limit key=n` for one run.\n# [limits]\n");
     let defaults = toml::to_string(&limits::Limits::default()).unwrap_or_default();
@@ -1413,28 +1792,50 @@ fn output_schema(name: SchemaName) -> Value {
                 "rounds_run": {"type": "integer"}, "files": strs, "run_dir": str_
             }
         }),
-        SchemaName::Collab => json!({
-            "$schema": "https://json-schema.org/draft/2020-12/schema",
-            "title": "cadre collaboration result",
-            "type": "object",
-            "required": ["schemaVersion", "run", "kind", "recipe", "roster", "usable", "outside_roster", "lead", "participants", "files", "content", "content_file", "checks", "fixed", "remaining_failures"],
-            "properties": {
-                "schemaVersion": {"const": store::SCHEMA_VERSION},
-                "run": str_, "kind": {"const": "collab"}, "recipe": {"enum": ["onepager", "mock", "epic"]}, "brief": str_,
-                "roster": strs, "roster_source": str_, "usable": strs, "outside_roster": strs,
-                "lead": agent_ref,
-                "participants": {"type": "array", "items": {"type": "object", "properties": {
-                    "label": str_, "agent": str_, "model": nullable, "model_reason": nullable,
-                    "draft": str_, "draft_file": nullable, "retried": {"type": "boolean"}, "substituted_for": nullable
-                }}},
-                "files": strs,
-                "content": any,
-                "content_file": str_,
-                "provenance": {"type": "array", "items": {"type": "object", "properties": {"element": str_, "from": strs}}},
-                "checks": {"type": "array", "items": {"type": "object", "properties": {"check": str_, "by": str_, "failed_by": strs, "reasons": strs}}},
-                "fixed": {"type": "boolean"}, "fix_attempted": {"type": "boolean"}, "remaining_failures": strs, "run_dir": str_
-            }
-        }),
+        SchemaName::Collab => {
+            let labels = json!({"type": "array", "items": {"type": "string"}, "description": "participant letters"});
+            let edit = json!({"type": "object", "properties": {
+                "id": str_, "agent": str_, "label": str_, "file": str_, "find": str_, "replace": str_, "why": str_,
+                "status": {"enum": ["applied", "rejected", "conflict", "failed"]}, "reason": str_}});
+            let standing = json!({"type": "object", "properties": {
+                "label": str_, "agent": str_, "score": {"type": "integer"}, "passes": {"type": "integer"},
+                "rank": {"type": "integer"}, "fused": {"type": "boolean"}}});
+            let participant = json!({"type": "object", "properties": {
+                "label": str_, "agent": str_, "model": nullable, "model_reason": nullable,
+                "draft": str_, "draft_file": nullable, "retried": {"type": "boolean"}, "substituted_for": nullable}});
+            json!({
+                "$schema": "https://json-schema.org/draft/2020-12/schema",
+                "title": "cadre collaboration result",
+                "type": "object",
+                "required": ["schemaVersion", "run", "kind", "recipe", "mode", "roster", "usable", "outside_roster", "lead", "participants", "files", "content", "content_file", "checks", "judges", "fixed", "max_rounds", "stop_reason", "remaining_failures"],
+                "properties": {
+                    "schemaVersion": {"const": store::SCHEMA_VERSION},
+                    "run": str_, "kind": {"const": "collab"},
+                    "recipe": {"type": "string", "description": "doc, onepager, mock, epic, files, or a user recipe's name"},
+                    "mode": {"enum": ["fresh", "edit", "revise"]}, "brief": str_,
+                    "roster": strs, "roster_source": str_, "usable": strs, "outside_roster": strs,
+                    "lead": agent_ref,
+                    "participants": {"type": "array", "items": participant},
+                    "files": strs,
+                    "content": any,
+                    "content_file": str_,
+                    "provenance": {"type": "array", "items": {"type": "object", "properties": {"element": str_, "from": strs, "labels": labels}}},
+                    "rankings": {"type": "array", "items": {"type": "object", "properties": {"by": str_, "label": str_, "order": strs, "order_labels": labels}}},
+                    "standings": {"type": "array", "items": standing},
+                    "overruled": {"type": "array", "items": {"type": "object", "properties": {"view": str_, "from": strs, "labels": labels, "why": str_}}},
+                    "edits": {"type": "array", "items": edit},
+                    "from": strs,
+                    "judges": strs,
+                    "checks": {"type": "array", "items": {"type": "object", "properties": {"check": str_, "by": str_, "failed_by": strs, "reasons": strs}}},
+                    "fixed": {"type": "boolean"}, "fix_attempted": {"type": "boolean"},
+                    "rounds_used": {"type": "integer"}, "max_rounds": {"type": "integer", "minimum": 0, "maximum": collab::MAX_ROUNDS},
+                    "stop_reason": {"enum": ["passed", "cap", "unchanged", "fix_failed", "no_rounds"]},
+                    "remaining_failures": strs,
+                    "parent_run": str_, "feedback": str_,
+                    "run_dir": str_
+                }
+            })
+        }
         SchemaName::Event => json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "cadre progress event (one per line on stderr with --json, and in events.ndjson)",
@@ -1443,7 +1844,8 @@ fn output_schema(name: SchemaName) -> Value {
             "properties": {
                 "schemaVersion": {"const": store::SCHEMA_VERSION}, "run": str_, "ts": str_,
                 "type": {"enum": ["run_started", "phase_started", "turn_started", "turn_finished", "turn_failed", "phase_finished", "note", "run_finished"]},
-                "phase": str_, "agent": str_, "label": str_, "agents": strs,
+                "phase": {"type": "string", "description": "debate: opening, rebuttal.N, judge; collab: draft, critique, synthesis, convert, propose, review, decide, check[.N], fix[.N]"},
+                "agent": str_, "label": str_, "agents": strs, "mode": {"enum": ["fresh", "edit", "revise"]}, "max_rounds": {"type": "integer"}, "rounds_used": {"type": "integer"}, "stop_reason": str_,
                 "roster": strs, "roster_source": str_, "usable": strs, "outside_roster": strs,
                 "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"}, "trimmed": {"type": "boolean"},
                 "class": {"enum": ["not_installed", "not_signed_in", "rate_limited", "timeout", "bad_output", "cancelled", "failed"]},

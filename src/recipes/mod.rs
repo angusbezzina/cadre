@@ -2,15 +2,174 @@
 //! guidance they draft against, the checks it must pass, and how it is written
 //! to disk. Agents only ever produce content; rendering is cadre's.
 
+pub mod data;
+pub mod doc;
 pub mod epic;
+pub mod files;
 pub mod mock;
 pub mod onepager;
 
 use crate::config::Format;
+use crate::store::CollabInputs;
 use anyhow::Result;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
+/// Where one part of the artifact came from: participant letters.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcessSource {
+    pub element: String,
+    #[serde(default)]
+    pub by: Vec<String>,
+}
+
+/// One draft's place in the anonymous ranking.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcessStanding {
+    pub label: String,
+    pub score: u32,
+    pub rank: u32,
+    pub fused: bool,
+}
+
+/// A view the lead did not take, who held it and why it lost.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcessOverruled {
+    pub view: String,
+    #[serde(default)]
+    pub by: Vec<String>,
+    #[serde(default)]
+    pub why: String,
+}
+
+/// One proposed edit to an existing file and what became of it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcessEdit {
+    pub id: String,
+    pub by: String,
+    #[serde(default)]
+    pub file: String,
+    #[serde(default)]
+    pub why: String,
+    pub status: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub reason: String,
+}
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+pub struct ProcessRounds {
+    pub used: u32,
+    pub max: u32,
+    pub stop: String,
+}
+
+/// How a collab artifact was made: where its parts came from, how the drafts
+/// ranked, the views the lead overruled, the edits that landed, the fix
+/// rounds. Empty for runs made before cadre recorded it; pages then show
+/// nothing of it.
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq)]
+#[serde(rename_all = "camelCase")]
+pub struct Process {
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub provenance: Vec<ProcessSource>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub standings: Vec<ProcessStanding>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub overruled: Vec<ProcessOverruled>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub edits: Vec<ProcessEdit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rounds: Option<ProcessRounds>,
+    /// The run this one revises.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub parent: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<String>,
+}
+
+impl Process {
+    /// Read from a collab result.json; fields it lacks stay empty.
+    pub fn from_result(r: &Value) -> Process {
+        let strs = |v: &Value| -> Vec<String> {
+            v.as_array()
+                .into_iter()
+                .flatten()
+                .filter_map(|x| x.as_str().map(String::from))
+                .collect()
+        };
+        let text = |v: &Value| v.as_str().unwrap_or("").trim().to_string();
+        let list = |k: &str| r[k].as_array().cloned().unwrap_or_default();
+        Process {
+            provenance: list("provenance")
+                .iter()
+                .filter(|p| !strs(&p["labels"]).is_empty())
+                .map(|p| ProcessSource {
+                    element: text(&p["element"]),
+                    by: strs(&p["labels"]),
+                })
+                .collect(),
+            standings: list("standings")
+                .iter()
+                .map(|s| ProcessStanding {
+                    label: text(&s["label"]),
+                    score: s["score"].as_u64().unwrap_or(0) as u32,
+                    rank: s["rank"].as_u64().unwrap_or(0) as u32,
+                    fused: s["fused"].as_bool().unwrap_or(false),
+                })
+                .collect(),
+            overruled: list("overruled")
+                .iter()
+                .map(|o| ProcessOverruled {
+                    view: text(&o["view"]),
+                    by: strs(&o["labels"]),
+                    why: text(&o["why"]),
+                })
+                .collect(),
+            edits: list("edits")
+                .iter()
+                .map(|e| ProcessEdit {
+                    id: text(&e["id"]),
+                    by: text(&e["label"]),
+                    file: text(&e["file"]),
+                    why: text(&e["why"]),
+                    status: text(&e["status"]),
+                    reason: text(&e["reason"]),
+                })
+                .collect(),
+            rounds: r["max_rounds"].as_u64().map(|max| ProcessRounds {
+                used: r["rounds_used"].as_u64().unwrap_or(0) as u32,
+                max: max as u32,
+                stop: text(&r["stop_reason"]),
+            }),
+            parent: r["parent_run"].as_str().map(String::from),
+            feedback: r["feedback"].as_str().map(String::from),
+        }
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.provenance.is_empty()
+            && self.standings.is_empty()
+            && self.overruled.is_empty()
+            && self.edits.is_empty()
+            && self.parent.is_none()
+    }
+}
+
+/// Why the fix rounds stopped, in words.
+pub fn stop_words(stop: &str) -> &'static str {
+    match stop {
+        "passed" => "every check passed",
+        "cap" => "the round limit was reached",
+        "unchanged" => "a fix changed nothing",
+        "fix_failed" => "the fix failed",
+        "no_rounds" => "no fix rounds were allowed",
+        _ => "it finished",
+    }
+}
+
+#[derive(Default)]
 pub struct EmitOpts {
     pub format: Format,
     pub template: Option<PathBuf>,
@@ -24,6 +183,8 @@ pub struct EmitOpts {
     pub run_dir: Option<PathBuf>,
     /// Any checks that remained failing after the fix pass.
     pub remaining_failures: Vec<String>,
+    /// How the artifact was made, for the page's provenance and dissent.
+    pub process: Process,
 }
 
 impl EmitOpts {
@@ -67,7 +228,200 @@ impl EmitOpts {
             participants,
             run_dir: Some(dir.to_path_buf()),
             remaining_failures,
+            process: Process::from_result(result),
         }
+    }
+
+    /// The name a participant letter shows as on the page.
+    pub fn name_of(&self, letter: &str) -> String {
+        let l = letter.trim();
+        self.participants
+            .iter()
+            .find(|w| w.label == l)
+            .map(display_name)
+            .unwrap_or_else(|| format!("participant {l}"))
+    }
+
+    fn names_of(&self, letters: &[String]) -> String {
+        letters
+            .iter()
+            .map(|l| self.name_of(l))
+            .collect::<Vec<_>>()
+            .join(", ")
+    }
+
+    /// The page's "How it was made" section in Markdown, or empty for a run
+    /// that recorded none of it.
+    pub fn process_md(&self) -> String {
+        use crate::md::inline;
+        let p = &self.process;
+        if p.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from("\n## How it was made\n\n");
+        if let Some(parent) = &p.parent {
+            s.push_str(&format!("- A revision of run {}", inline(parent)));
+            if let Some(f) = p.feedback.as_deref().filter(|f| !f.trim().is_empty()) {
+                s.push_str(&format!(", for this feedback: {}", inline(f)));
+            }
+            s.push_str(".\n");
+        }
+        if !p.standings.is_empty() {
+            let ranked: Vec<String> = p
+                .standings
+                .iter()
+                .map(|st| {
+                    format!(
+                        "{} ({} point{})",
+                        self.name_of(&st.label),
+                        st.score,
+                        if st.score == 1 { "" } else { "s" }
+                    )
+                })
+                .collect();
+            let fused: Vec<String> = p
+                .standings
+                .iter()
+                .filter(|st| st.fused)
+                .map(|st| self.name_of(&st.label))
+                .collect();
+            s.push_str(&format!(
+                "- Drafts ranked anonymously by the other agents: {}. The lead merged {}.\n",
+                inline(&ranked.join(", ")),
+                inline(&fused.join(", "))
+            ));
+        }
+        if let Some(r) = &p.rounds {
+            if r.used > 0 {
+                s.push_str(&format!(
+                    "- Fix rounds: {} of at most {}; stopped because {}.\n",
+                    r.used,
+                    r.max,
+                    stop_words(&r.stop)
+                ));
+            }
+        }
+        if !p.provenance.is_empty() {
+            s.push_str("\n### Where it came from\n\n");
+            for src in &p.provenance {
+                s.push_str(&format!(
+                    "- {}: {}\n",
+                    inline(&src.element),
+                    inline(&self.names_of(&src.by))
+                ));
+            }
+        }
+        if !p.overruled.is_empty() {
+            s.push_str("\n### Overruled by the lead\n\n");
+            for o in &p.overruled {
+                let who = if o.by.is_empty() {
+                    String::new()
+                } else {
+                    format!("**{}:** ", inline(&self.names_of(&o.by)))
+                };
+                s.push_str(&format!("- {who}{} {}\n", inline(&o.view), inline(&o.why)));
+            }
+        }
+        if !p.edits.is_empty() {
+            s.push_str("\n### Edits\n\n");
+            for e in &p.edits {
+                let file = if e.file.is_empty() {
+                    String::new()
+                } else {
+                    format!(" to `{}`", e.file.replace('`', "'"))
+                };
+                let reason = if e.reason.is_empty() {
+                    String::new()
+                } else {
+                    format!(" ({})", inline(&e.reason))
+                };
+                s.push_str(&format!(
+                    "- {} {}{file}, by {}: {}{reason}\n",
+                    edit_status_word(&e.status),
+                    inline(&e.id),
+                    inline(&self.name_of(&e.by)),
+                    inline(&e.why),
+                ));
+            }
+        }
+        s
+    }
+
+    /// The same section as HTML, for user templates' `{{process}}` slot.
+    pub fn process_html(&self) -> String {
+        use crate::util::{html_escape, inline_html};
+        let p = &self.process;
+        if p.is_empty() {
+            return String::new();
+        }
+        let mut s = String::from("<details class=\"panel-notes process\" id=\"process\"><summary>How it was made</summary>");
+        if let Some(parent) = &p.parent {
+            s.push_str(&format!("<p>A revision of run {}", html_escape(parent)));
+            if let Some(f) = p.feedback.as_deref().filter(|f| !f.trim().is_empty()) {
+                s.push_str(&format!(", for this feedback: {}", inline_html(f.trim())));
+            }
+            s.push_str(".</p>");
+        }
+        if !p.standings.is_empty() {
+            s.push_str("<h3>Ranking</h3><ol class=\"standings\">");
+            for st in &p.standings {
+                s.push_str(&format!(
+                    "<li>{} <span class=\"score\">{} point{}</span>{}</li>",
+                    html_escape(&self.name_of(&st.label)),
+                    st.score,
+                    if st.score == 1 { "" } else { "s" },
+                    if st.fused {
+                        " <span class=\"fused\">merged</span>"
+                    } else {
+                        ""
+                    }
+                ));
+            }
+            s.push_str("</ol>");
+        }
+        if !p.provenance.is_empty() {
+            s.push_str("<h3>Where it came from</h3><ul>");
+            for src in &p.provenance {
+                s.push_str(&format!(
+                    "<li>{}: {}</li>",
+                    inline_html(&src.element),
+                    html_escape(&self.names_of(&src.by))
+                ));
+            }
+            s.push_str("</ul>");
+        }
+        if !p.overruled.is_empty() {
+            s.push_str("<h3>Overruled by the lead</h3><ul>");
+            for o in &p.overruled {
+                s.push_str(&format!(
+                    "<li><strong>{}</strong> {} {}</li>",
+                    html_escape(&self.names_of(&o.by)),
+                    inline_html(&o.view),
+                    inline_html(&o.why)
+                ));
+            }
+            s.push_str("</ul>");
+        }
+        if !p.edits.is_empty() {
+            s.push_str("<h3>Edits</h3><ul>");
+            for e in &p.edits {
+                s.push_str(&format!(
+                    "<li>{} {} by {}: {}{}</li>",
+                    edit_status_word(&e.status),
+                    html_escape(&e.id),
+                    html_escape(&self.name_of(&e.by)),
+                    inline_html(&e.why),
+                    if e.reason.is_empty() {
+                        String::new()
+                    } else {
+                        format!(" ({})", inline_html(&e.reason))
+                    }
+                ));
+            }
+            s.push_str("</ul>");
+        }
+        s.push_str("</details>");
+        s
     }
 
     /// Markdown section listing unresolved check failures, or empty when all passed.
@@ -127,6 +481,15 @@ impl EmitOpts {
             footer.push(self.date.clone());
         }
         crate::share::print_head(title, &self.run, &footer.join(" · "))
+    }
+}
+
+fn edit_status_word(status: &str) -> &'static str {
+    match status {
+        "applied" => "Applied",
+        "rejected" => "Rejected",
+        "conflict" => "Conflict:",
+        _ => "Could not apply",
     }
 }
 
@@ -363,35 +726,116 @@ pub trait Recipe: Sync {
     fn html(&self, _v: &Value, _opts: &EmitOpts) -> Result<Option<String>> {
         Ok(None)
     }
+    /// Whether agents can start from existing files (`--from`): they then
+    /// propose edits, and the content is built from the edited files.
+    fn edits_files(&self) -> bool {
+        false
+    }
+    /// The content for files that were edited (`--from`): `files` holds every
+    /// file after the edits, `sources` the names of the files given, and
+    /// `by`/`why` the letters and reasons behind each changed file.
+    fn content_from_files(
+        &self,
+        _files: &BTreeMap<String, String>,
+        _sources: &[String],
+        _by: &BTreeMap<String, Vec<String>>,
+        _why: &BTreeMap<String, Vec<String>>,
+        _title: &str,
+    ) -> Value {
+        Value::Null
+    }
+    /// Copies what `emit` wrote into `dest` (`--out`), keeping each file's
+    /// path under the run's out/, never writing over a file in `protect`.
+    fn deliver(
+        &self,
+        _v: &Value,
+        files: &[PathBuf],
+        out_dir: &Path,
+        dest: &Path,
+        protect: &[PathBuf],
+    ) -> Result<Vec<PathBuf>> {
+        let mut copied = Vec::new();
+        for f in files {
+            let rel = f
+                .strip_prefix(out_dir)
+                .map(|r| r.to_string_lossy().to_string())
+                .unwrap_or_else(|_| {
+                    f.file_name()
+                        .map(|n| n.to_string_lossy().to_string())
+                        .unwrap_or_default()
+                });
+            let text = std::fs::read_to_string(f)?;
+            let to = crate::edits::write_under(dest, &rel, &text, protect)
+                .map_err(|e| crate::exit::exit(crate::exit::USAGE, e))?;
+            copied.push(to);
+        }
+        Ok(copied)
+    }
+    /// The page's file name without its extension (`doc` for doc.html).
+    fn stem(&self) -> String {
+        self.name().to_string()
+    }
 }
 
+/// A built-in recipe by name.
 pub fn get(name: &str) -> Option<&'static dyn Recipe> {
     match name {
+        "doc" => Some(&doc::DOC),
         "onepager" | "spike" => Some(&onepager::OnePagerRecipe),
         "mock" => Some(&mock::MockRecipe),
         "epic" => Some(&epic::EpicRecipe),
+        "files" => Some(&files::FilesRecipe),
         _ => None,
+    }
+}
+
+/// The recipe a run uses: its own copy of a user recipe, else a built-in.
+pub fn for_inputs(inp: &CollabInputs) -> Option<&'static dyn Recipe> {
+    match &inp.custom {
+        Some(def) => Some(def.leak()),
+        None => get(&inp.recipe),
+    }
+}
+
+/// The recipe of a finished run, read from its run.json when it is a user
+/// recipe.
+pub fn for_run(dir: &Path, name: &str) -> Option<&'static dyn Recipe> {
+    if let Some(r) = get(name) {
+        return Some(r);
+    }
+    let run: Value =
+        serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).ok()?).ok()?;
+    match serde_json::from_value(run["inputs"].clone()).ok()? {
+        crate::store::RunInputs::Collab(i) => for_inputs(&i),
+        crate::store::RunInputs::Debate(_) => None,
     }
 }
 
 /// The built-in HTML template a recipe renders into, if it has one.
 pub fn builtin_template(recipe: &str) -> Option<&'static str> {
     match recipe {
-        "onepager" => Some(onepager::TEMPLATE),
+        "onepager" | "doc" => Some(onepager::TEMPLATE),
         "mock" => Some(mock::TEMPLATE),
         _ => None,
     }
 }
 
-/// Whether a user template has the slots the recipe needs.
+/// Whether a user template has the slots the recipe needs. Documents (doc
+/// and user recipes) use the one-pager's slots.
 pub fn check_template(recipe: &str, text: &str) -> Result<(), String> {
     match recipe {
-        "onepager" => onepager::check_template(text),
+        "onepager" | "doc" => onepager::check_template(text),
         "mock" => mock::check_template(text),
-        other => Err(format!("{other} has no HTML template")),
+        "epic" | "files" => Err(format!("{recipe} has no HTML template")),
+        _ => onepager::check_template(text),
     }
 }
 
 pub const TEMPLATES: [&str; 2] = ["onepager", "mock"];
 
-pub const NAMES: [&str; 3] = ["onepager", "mock", "epic"];
+pub const NAMES: [&str; 5] = ["doc", "onepager", "mock", "epic", "files"];
+
+/// Words a user recipe may not be named: the built-ins and `revise`.
+pub const RESERVED: [&str; 7] = [
+    "doc", "onepager", "spike", "mock", "epic", "files", "revise",
+];

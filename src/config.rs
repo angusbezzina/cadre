@@ -14,8 +14,8 @@ pub const DEFAULT_VIEWER_URL: &str = "https://angusbezzina.github.io/cadre/view/
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Format {
-    #[default]
     Md,
+    #[default]
     Html,
 }
 
@@ -26,6 +26,7 @@ struct FileConfig {
     judge: Option<String>,
     lead: Option<String>,
     rounds: Option<u32>,
+    collab_rounds: Option<u32>,
     timeout_secs: Option<u64>,
     format: Option<Format>,
     template: Option<String>,
@@ -53,6 +54,8 @@ pub struct Config {
     pub judge: Option<String>,
     pub lead: Option<String>,
     pub rounds: u32,
+    /// The most fix rounds after a collab's checks (`collab_rounds`).
+    pub collab_rounds: Option<u32>,
     pub timeout_secs: u64,
     pub format: Format,
     pub template: Option<PathBuf>,
@@ -111,8 +114,9 @@ impl Config {
             judge: None,
             lead: None,
             rounds: 1,
+            collab_rounds: None,
             timeout_secs: 600,
-            format: Format::Md,
+            format: Format::Html,
             template: None,
             templates_dir: None,
             length: crate::limits::Length::default(),
@@ -136,6 +140,19 @@ impl Config {
             }
             if let Some(r) = l.rounds {
                 cfg.rounds = r;
+            }
+            if let Some(r) = l.collab_rounds {
+                if r > crate::collab::MAX_ROUNDS {
+                    return Err(exit(
+                        USAGE,
+                        format!(
+                            "{}: collab_rounds is {r}; the most is {}",
+                            path.display(),
+                            crate::collab::MAX_ROUNDS
+                        ),
+                    ));
+                }
+                cfg.collab_rounds = Some(r);
             }
             if let Some(t) = l.timeout_secs {
                 cfg.timeout_secs = t;

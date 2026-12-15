@@ -709,7 +709,7 @@ pub struct MockBundle {
 pub struct Bundle {
     pub bundle_version: u32,
     pub schema_version: u32,
-    pub kind: String, // "debate" | "onepager" | "mock"
+    pub kind: String, // "debate" | "onepager" | "mock" | "doc" | "files"
     pub run: String,
     pub title: String,
     pub file: String,
@@ -736,6 +736,25 @@ pub struct Bundle {
     pub onepager: Option<OnePagerBundle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mock: Option<MockBundle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub files: Option<FilesBundle>,
+    /// How a collab artifact was made: provenance, ranking, overruled views,
+    /// edits and fix rounds. Absent for debates and older runs.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub process: Option<recipes::Process>,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug)]
+#[serde(rename_all = "camelCase")]
+pub struct FilesBundle {
+    pub content: recipes::files::FileSet,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub brief: Option<String>,
+}
+
+fn process_of(opts: &EmitOpts) -> Option<recipes::Process> {
+    (!opts.process.is_empty() || opts.process.rounds.as_ref().is_some_and(|r| r.used > 0))
+        .then(|| opts.process.clone())
 }
 
 /// Local-only rerun configuration emitted inside `<script id="cadre-local" data-local>`
@@ -1185,6 +1204,8 @@ impl Bundle {
             }),
             onepager: None,
             mock: None,
+            files: None,
+            process: None,
         }
     }
 
@@ -1324,6 +1345,8 @@ impl Bundle {
                 brief,
             }),
             mock: None,
+            files: None,
+            process: process_of(opts),
         }
     }
 
@@ -1394,7 +1417,48 @@ impl Bundle {
                 content: m.clone(),
                 brief,
             }),
+            files: None,
+            process: process_of(opts),
         }
+    }
+
+    /// A document (doc or a user recipe): the one-pager's artifact page under
+    /// its own kind, with the document's Markdown.
+    pub fn from_doc(
+        d: &recipes::onepager::ArtifactOnePager,
+        opts: &EmitOpts,
+        for_share: bool,
+    ) -> Bundle {
+        let mut b = Bundle::from_onepager(&OnePager::Artifact(d.clone()), opts, for_share);
+        b.kind = "doc".into();
+        b.markdown = recipes::doc::markdown(d, opts);
+        b
+    }
+
+    /// A set of files: each with its path, contents and who wrote it.
+    pub fn from_files(f: &recipes::files::FileSet, opts: &EmitOpts, for_share: bool) -> Bundle {
+        let mut b = Bundle::from_onepager(
+            &OnePager::Artifact(recipes::onepager::ArtifactOnePager {
+                title: f.title.clone(),
+                headline: String::new(),
+                subhead: String::new(),
+                sections: vec![],
+                notes: vec![],
+                differing: vec![],
+                source: String::new(),
+                text: String::new(),
+            }),
+            opts,
+            for_share,
+        );
+        b.kind = "files".into();
+        b.onepager = None;
+        b.markdown = recipes::files::markdown(f, opts);
+        b.files = Some(FilesBundle {
+            content: f.clone(),
+            brief: opts.run_dir.as_deref().and_then(read_run_brief),
+        });
+        b
     }
 
     pub fn from_run_dir(dir: &Path, for_share: bool) -> Result<Bundle> {
@@ -1433,10 +1497,18 @@ impl Bundle {
                 let m: Mock = serde_json::from_value(content)?;
                 Ok(Bundle::from_mock(&m, &opts, for_share))
             }
-            _ => Err(exit(
+            "files" => {
+                let f: recipes::files::FileSet = serde_json::from_value(content)?;
+                Ok(Bundle::from_files(&f, &opts, for_share))
+            }
+            "epic" => Err(exit(
                 USAGE,
                 format!("{name} runs have no page to share; `cadre apply` files an epic"),
             )),
+            _ => {
+                let d: recipes::onepager::ArtifactOnePager = serde_json::from_value(content)?;
+                Ok(Bundle::from_doc(&d, &opts, for_share))
+            }
         }
     }
 
@@ -1579,6 +1651,20 @@ pub fn schema() -> Value {
             "ballots": {"type": "array", "items": {"type": "object"}}
         }
     });
+    let edit_item = json!({"type": "object", "properties": {"id": str_, "by": str_, "file": str_, "why": str_, "status": {"enum": ["applied", "rejected", "conflict", "failed"]}, "reason": str_}});
+    let process_schema = json!({
+        "type": ["object", "null"],
+        "description": "How a collab artifact was made; participant letters refer to participants[].label. Kind doc reuses the onepager payload (artifact mode).",
+        "properties": {
+            "provenance": {"type": "array", "items": {"type": "object", "properties": {"element": str_, "by": strs}}},
+            "standings": {"type": "array", "items": {"type": "object", "properties": {"label": str_, "score": {"type": "integer"}, "rank": {"type": "integer"}, "fused": {"type": "boolean"}}}},
+            "overruled": {"type": "array", "items": {"type": "object", "properties": {"view": str_, "by": strs, "why": str_}}},
+            "edits": {"type": "array", "items": edit_item},
+            "rounds": {"type": ["object", "null"], "properties": {"used": {"type": "integer"}, "max": {"type": "integer"}, "stop": str_}},
+            "parent": nullable_str,
+            "feedback": nullable_str
+        }
+    });
     json!({
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "title": "cadre viewer bundle (cadre.json)",
@@ -1587,7 +1673,7 @@ pub fn schema() -> Value {
         "properties": {
             "bundleVersion": {"const": BUNDLE_VERSION},
             "schemaVersion": {"const": SCHEMA_VERSION},
-            "kind": {"enum": ["debate", "onepager", "mock"]},
+            "kind": {"enum": ["debate", "onepager", "mock", "doc", "files"]},
             "run": str_,
             "title": str_,
             "file": str_,
@@ -1615,7 +1701,16 @@ pub fn schema() -> Value {
                     "content": {"type": "object"},
                     "brief": nullable_str
                 }
-            }
+            },
+            "files": {
+                "type": ["object", "null"],
+                "description": "kind files: the file set (title, summary, files with path, content, why and by)",
+                "properties": {
+                    "content": {"type": "object"},
+                    "brief": nullable_str
+                }
+            },
+    "process": process_schema
         }
     })
 }
@@ -2027,6 +2122,7 @@ mod tests {
             }],
             run_dir: None,
             remaining_failures: vec![],
+            process: Default::default(),
         };
         let ob = Bundle::from_onepager(&p, &opts, true);
         let reasons = &ob.onepager.unwrap().content.reasons;

@@ -318,6 +318,7 @@ pub fn markdown(m: &Mock, opts: &EmitOpts) -> String {
     }
     md.push_str("\nThe screens themselves are drawn in the mock's HTML page.\n");
     md.push_str(&opts.unresolved_checks_md());
+    md.push_str(&opts.process_md());
     md.push_str(&opts.md_footer());
     md
 }
@@ -380,6 +381,7 @@ pub fn render(template: &str, m: &Mock, opts: &EmitOpts) -> String {
         ("{{avatars}}", avatars(&opts.participants)),
         ("{{byline}}", html_escape(&byline)),
         ("{{title}}", html_escape(m.title.trim())),
+        ("{{process}}", opts.process_html()),
     ] {
         out = out.replace(slot, &value);
     }
@@ -444,6 +446,7 @@ mod tests {
             }],
             run_dir: None,
             remaining_failures: vec![],
+            process: Default::default(),
         };
         let md = markdown(&m, &opts);
         for part in [
@@ -476,6 +479,7 @@ mod tests {
             participants: vec![],
             run_dir: None,
             remaining_failures: vec![],
+            process: Default::default(),
         };
         let html = render(TEMPLATE, &m, &opts);
         assert!(html.contains("data-shell=\"web\""));

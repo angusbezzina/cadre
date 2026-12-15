@@ -176,6 +176,12 @@ pub struct ArtifactOnePager {
     pub notes: Vec<PanelNote>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub differing: Vec<Differing>,
+    /// The file a document was edited from (`collab doc --from`), by name.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub source: String,
+    /// That file's full text after the edits, byte for byte.
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub text: String,
 }
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
@@ -341,7 +347,7 @@ const ARTIFACT_GUIDANCE: &str = "Content rules:
 - differing: views a participant held that were not adopted in the finished artifact. by is the letters that held it, view is the view in one sentence, outcome is overruled, partly (some of it was adopted), or open (still unresolved), and why says in one sentence what decided it. Empty only when every participant agreed throughout.
 Honour every fact, tone rule, and constraint in the brief. Never invent facts the brief forbids.";
 
-const ARTIFACT_SYNTHESIS_RULES: &str = "Verbatim copy rules (strict):
+pub(crate) const ARTIFACT_SYNTHESIS_RULES: &str = "Verbatim copy rules (strict):
 - Preserve adopted copy word for word. Never paraphrase, summarise, compress into notes, or refer back to a draft (never write phrases like \"paraphrased\", \"in C's draft\", \"from draft A\", or \"see draft B\").
 - Every section's body must hold the complete, publishable text ready to ship with zero hand assembly.
 - When applying a reviewer's change, write out the full resulting copy with the edit applied.
@@ -390,7 +396,7 @@ impl OnePagerRecipe {
         ])
     }
 
-    fn artifact_schema() -> Value {
+    pub(crate) fn artifact_schema() -> Value {
         obj(vec![
             ("title", s()),
             ("headline", s()),
@@ -511,6 +517,7 @@ impl Recipe for OnePagerRecipe {
                     participants: vec![],
                     run_dir: None,
                     remaining_failures: vec![],
+                    process: Default::default(),
                 },
             ),
             Err(_) => serde_json::to_string_pretty(v).unwrap_or_default(),
@@ -639,7 +646,7 @@ fn decision_machine_checks(p: &DecisionOnePager) -> Vec<String> {
     f
 }
 
-fn artifact_machine_checks(p: &ArtifactOnePager) -> Vec<String> {
+pub(crate) fn artifact_machine_checks(p: &ArtifactOnePager) -> Vec<String> {
     let mut f = Vec::new();
     let words = p.title.split_whitespace().count();
     if !(1..=8).contains(&words) {
@@ -892,6 +899,7 @@ fn markdown_artifact(p: &ArtifactOnePager, opts: &EmitOpts) -> String {
             }
         }
     }
+    m.push_str(&opts.process_md());
     m.push_str(&opts.md_footer());
     m
 }
@@ -940,6 +948,7 @@ fn markdown_decision(p: &DecisionOnePager, opts: &EmitOpts) -> String {
     }
     m.push_str(&format!("\n## Next step\n\n{}\n", block(&p.next_step)));
     m.push_str(&opts.unresolved_checks_md());
+    m.push_str(&opts.process_md());
     m.push_str(&opts.md_footer());
     m
 }
@@ -1272,7 +1281,7 @@ fn outcome_html(differing: &[Differing], opts: &EmitOpts) -> String {
     format!("<dl class=\"outcome-line\">{facts}</dl>")
 }
 
-fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
+pub(crate) fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
     let (secs, title, question, answer, differing) = match p {
         OnePager::Decision(d) => (
             decision_sections(d, opts),
@@ -1310,6 +1319,7 @@ fn fill_template(t: &str, p: &OnePager, opts: &EmitOpts) -> String {
         ("{{share}}", opts.share_html(title, &markdown(p, opts))),
         ("{{print}}", opts.print_head(title)),
         ("{{byline}}", html_escape(&byline(opts))),
+        ("{{process}}", opts.process_html()),
     ] {
         out = out.replace(slot, &value);
     }
@@ -1413,6 +1423,7 @@ mod tests {
             ],
             run_dir: None,
             remaining_failures: vec![],
+            process: Default::default(),
         }
     }
 
