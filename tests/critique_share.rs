@@ -94,6 +94,107 @@ fn critique_reports_keep_priority_caveats_and_history_at_each_length() {
 }
 
 #[test]
+fn critique_pairs_actions_by_id_and_preserves_unlinked_advice() {
+    let (env, dir, result) = saved("critique-issues", |_, r| {
+        let report = &mut r["report"];
+        report["recommendation"] = json!("Make setup optional.");
+        report["rationale"] = json!("New users are blocked.");
+        report["takeaways"][0]["headline"] = json!("Setup blocks trial users");
+        let mut second = report["takeaways"][0].clone();
+        second["id"] = json!("T2");
+        second["point"] = json!("The form has no labels.");
+        second["headline"] = json!("Missing labels");
+        report["takeaways"].as_array_mut().unwrap().push(second);
+        let actions = report["actions"].as_array_mut().unwrap();
+        actions.insert(0, json!({"takeaway":"T2","change":"Label the fields.","verify":"Check the accessibility tree."}));
+        actions.push(json!({"takeaway":"T2","change":"Mark required fields.","verify":"Check form submission."}));
+        actions.push(
+            json!({"takeaway":"T3","change":"Remove the extra screen.","verify":"Count screens."}),
+        );
+        r["remaining_failures"] = json!(["Action for T3 has no matching issue."]);
+    });
+    assert_eq!(
+        env.cadre(&["show", "last", "--format", "html"])
+            .status
+            .code(),
+        Some(7)
+    );
+    let bundle = local_bundle(&dir);
+    let page = &bundle["critique"];
+    assert_eq!(page["subject"], "onboarding.md");
+    assert_eq!(page["recommendation"], result["report"]["recommendation"]);
+    assert_eq!(page["rationale"], result["report"]["rationale"]);
+    let find = |title: &str| {
+        &page["sections"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|s| s["title"] == title)
+            .unwrap()["items"]
+    };
+    let issues = find("Key takeaways");
+    assert_eq!(issues[0]["issue"]["headline"], "Setup blocks trial users");
+    assert_eq!(
+        issues[0]["issue"]["actions"],
+        json!([result["report"]["actions"][1]])
+    );
+    assert_eq!(
+        issues[1]["issue"]["actions"],
+        json!([
+            result["report"]["actions"][0],
+            result["report"]["actions"][2]
+        ])
+    );
+    assert!(find("Unlinked changes")[0]["text"]
+        .as_str()
+        .unwrap()
+        .contains("extra screen"));
+    assert_eq!(bundle["remainingFailures"], result["remaining_failures"]);
+    let md = bundle["markdown"].as_str().unwrap();
+    assert!(
+        md.find("Make setup optional.").unwrap() < md.find("Unresolved check failures").unwrap()
+    );
+    assert!(md.find("Defer team settings").unwrap() < md.find("The form has no labels.").unwrap());
+}
+
+#[test]
+fn legacy_critique_distinguishes_prior_votes_from_refinements() {
+    let (env, dir, result) = saved("critique-votes", |_, r| {
+        let t = &mut r["report"]["takeaways"][0];
+        t["findings"] = json!(["A1"]);
+        t["agreement"] = json!({"status":"single reviewer","supporters":["A"],"dissenters":[],"uncertain":["B","C"],"missing":[]});
+        let f = &mut r["findings"][0];
+        f["responses"][2]["revision"] = f["original"].clone();
+        f["responses"][2]["stance"] = json!("revise");
+        f["responses"][1]["round"] = json!(2);
+        f["responses"][1]["stance"] = json!("refine");
+    });
+    assert!(env
+        .cadre(&["show", "last", "--format", "html"])
+        .status
+        .success());
+    let bundle = local_bundle(&dir);
+    let page = &bundle["critique"];
+    let issue = &page["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|s| s["title"] == "Key takeaways")
+        .unwrap()["items"][0]["issue"];
+    assert_eq!(issue["support"], 1);
+    assert_eq!(issue["earlier"], 1);
+    assert_eq!(issue["refinements"], 1);
+    assert_eq!(issue["disputed"], 0);
+    assert!(page["history"]
+        .to_string()
+        .contains("Reviewed an earlier version — B"));
+    assert!(page["history"]
+        .to_string()
+        .contains("Suggested refinements — C"));
+    assert_eq!(stdout_json(&env.cadre(&["show", "last", "--json"])), result);
+}
+
+#[test]
 fn sound_subject_has_no_empty_sections() {
     let (env, dir, _) = saved("critique-clean", |_, r| {
         r["findings"] = json!([]);
@@ -118,6 +219,10 @@ fn preview_and_stubbed_share_only_export_the_review() {
         r["brief"] = inp["brief"].clone();
         r["participants"][2]["failed"] = json!("private vendor error");
         r["participants"][0]["model"] = json!("/example/model");
+        r["report"]["recommendation"] = json!("Review /example/onboarding.md.");
+        r["report"]["rationale"] = json!("The project is in /example/work.");
+        r["report"]["takeaways"][0]["headline"] = json!("Missing step in /example/onboarding.md");
+        r["report"]["actions"][0]["change"] = json!("Update /example/onboarding.md.");
         r["report"]["assessment"] =
             json!("</script><script>bad()</script> ![tracking](https://example.org)\n# header");
         r["findings"][0]["original"]["evidence"] =

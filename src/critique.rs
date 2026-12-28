@@ -97,6 +97,12 @@ impl Finding {
             .find_map(|r| r.revision.as_ref())
             .unwrap_or(&self.original)
     }
+    // Challenge votes precede the author's defence within the same round.
+    fn superseded(&self, vote: &Response) -> bool {
+        self.responses
+            .iter()
+            .any(|r| r.revision.is_some() && r.round >= vote.round)
+    }
     pub fn withdrawn(&self) -> bool {
         self.responses.iter().any(|r| r.stance == "withdraw")
     }
@@ -122,6 +128,8 @@ pub struct Agreement {
 #[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Takeaway {
     pub id: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub headline: String,
     pub point: String,
     pub impact: String,
     pub evidence: String,
@@ -156,6 +164,10 @@ pub struct Disposition {
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Report {
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recommendation: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rationale: String,
     pub assessment: String,
     pub strengths: Vec<String>,
     pub takeaways: Vec<Takeaway>,

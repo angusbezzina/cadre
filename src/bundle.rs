@@ -1730,6 +1730,21 @@ pub fn schema() -> Value {
             "counts": counts_schema
         }
     });
+    let count = json!({"type": "integer", "minimum": 0});
+    let issue = json!({
+        "type": "object",
+        "required": ["id","headline","severity","confidence","support","disputed","earlier",
+                     "refinements","impact","dissent","evidence","findings","actions"],
+        "properties": {
+            "id": str_, "headline": str_, "severity": str_, "confidence": str_,
+            "support": count, "disputed": count, "earlier": count, "refinements": count,
+            "impact": str_, "dissent": str_, "evidence": str_, "findings": strs,
+            "actions": {"type":"array","items":{
+                "type":"object","required":["takeaway","change","verify"],
+                "properties":{"takeaway":str_,"change":str_,"verify":str_}
+            }}
+        }
+    });
     let critique_sections = json!({
         "type": "array",
         "items": {
@@ -1738,7 +1753,7 @@ pub fn schema() -> Value {
                 "title": str_, "numbered": {"type": "boolean"},
                 "items": {"type": "array", "items": {
                     "type": "object", "required": ["text"],
-                    "properties": {"text": str_, "notes": strs}
+                    "properties": {"text": str_, "reference": str_, "notes": strs, "issue": issue}
                 }}
             }
         }
@@ -1795,6 +1810,7 @@ pub fn schema() -> Value {
                 "required": ["length", "assessment", "sections", "history"],
                 "properties": {
                     "length": {"enum": ["short", "page", "full"]},
+                    "subject": str_, "recommendation": str_, "rationale": str_,
                     "assessment": str_,
                     "sections": critique_sections,
                     "history": critique_sections

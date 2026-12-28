@@ -55,7 +55,16 @@ pub fn schema() -> Value {
         ("missing", arr(s())),
     ]);
     let mut report = synthesis::report_schema();
+    // New lead responses supply these fields. Saved v9 reports may predate them.
+    report["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field != "recommendation" && field != "rationale");
     let takeaway = &mut report["properties"]["takeaways"]["items"];
+    takeaway["required"]
+        .as_array_mut()
+        .unwrap()
+        .retain(|field| field != "headline");
     takeaway["properties"]["agreement"] = agreement;
     takeaway["required"]
         .as_array_mut()

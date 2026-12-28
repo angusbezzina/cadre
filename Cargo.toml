@@ -1,6 +1,6 @@
 [package]
 name = "cadre"
-version = "0.9.0"
+version = "0.9.1"
 edition = "2021"
 description = "Convene the AI agents on your machine to debate, collaborate or critique existing work"
 rust-version = "1.80"

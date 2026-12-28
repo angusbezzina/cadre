@@ -8,6 +8,12 @@ use std::path::Path;
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Page {
     pub length: Length,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub subject: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub recommendation: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub rationale: String,
     pub assessment: String,
     pub sections: Vec<Section>,
     pub history: Vec<Section>,
@@ -23,8 +29,60 @@ pub struct Section {
 #[derive(Serialize, Deserialize, Clone, Debug, Default)]
 pub struct Item {
     text: String,
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    reference: String,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     notes: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    issue: Option<Box<Issue>>,
+}
+
+// Keep the plain text and notes readable by older bundle viewers. The HTML
+// viewer can place each field without parsing labels or matching parallel lists.
+#[derive(Serialize, Deserialize, Clone, Debug)]
+struct Issue {
+    id: String,
+    headline: String,
+    severity: String,
+    confidence: String,
+    support: usize,
+    disputed: usize,
+    earlier: usize,
+    refinements: usize,
+    impact: String,
+    dissent: String,
+    evidence: String,
+    findings: Vec<String>,
+    actions: Vec<Action>,
+}
+
+enum Position {
+    Earlier,
+    Refined,
+    Uncertain,
+}
+
+fn unconfirmed(t: &Takeaway, findings: &[Finding], label: &str) -> Position {
+    let mut earlier = false;
+    let mut refined = false;
+    for f in findings.iter().filter(|f| t.findings.contains(&f.id)) {
+        if let Some(vote) = f.responses.iter().rev().find(|v| v.label == label) {
+            if f.superseded(vote) {
+                earlier = true;
+            } else if vote.stance == "refine" {
+                refined = true;
+            } else {
+                return Position::Uncertain;
+            }
+        }
+    }
+    if refined {
+        Position::Refined
+    } else if earlier {
+        Position::Earlier
+    } else {
+        Position::Uncertain
+    }
 }
 
 impl Item {
@@ -104,15 +162,23 @@ fn history(r: &CritiqueResult) -> Vec<Section> {
         .iter()
         .map(|t| {
             let mut item = Item::new(format!("{} · {}", t.id, t.point));
+            item.reference.clone_from(&t.id);
             item.note("Findings —", &t.findings.join(", "));
             let a = &t.agreement;
             for (label, people) in [
                 ("Supported by", &a.supporters),
                 ("Disputed by", &a.dissenters),
-                ("Uncertain —", &a.uncertain),
                 ("No response —", &a.missing),
             ] {
                 item.note(label, &people.join(", "));
+            }
+            for label in &a.uncertain {
+                let reason = match unconfirmed(t, &r.findings, label) {
+                    Position::Earlier => "Reviewed an earlier version —",
+                    Position::Refined => "Suggested refinements —",
+                    Position::Uncertain => "Uncertain —",
+                };
+                item.note(reason, label);
             }
             item
         })
@@ -123,6 +189,7 @@ fn history(r: &CritiqueResult) -> Vec<Section> {
         .iter()
         .map(|f| {
             let mut item = Item::new(format!("{} · {} — {}", f.id, f.label, f.original.point));
+            item.reference.clone_from(&f.id);
             observation(&mut item, &f.original);
             for reply in &f.responses {
                 item.notes.push(format!(
@@ -178,12 +245,26 @@ impl Page {
             report.strengths.iter().map(Item::new).collect(),
         );
 
-        let mut visible = vec![];
         let mut takeaways = vec![];
         let mut others = vec![];
         for (i, t) in report.takeaways.iter().enumerate() {
             let a = &t.agreement;
-            let mut item = Item::new(format!("{} · {}", t.id, t.point));
+            let mut item = Item::new(&t.point);
+            let actions: Vec<_> = report
+                .actions
+                .iter()
+                .filter(|action| action.takeaway == t.id)
+                .cloned()
+                .collect();
+            let mut earlier = 0;
+            let mut refinements = 0;
+            for label in &a.uncertain {
+                match unconfirmed(t, &r.findings, label) {
+                    Position::Earlier => earlier += 1,
+                    Position::Refined => refinements += 1,
+                    _ => (),
+                }
+            }
             item.notes.push(format!(
                 "{} impact · {} confidence · {} (support from {} of {} reviewers)",
                 t.severity,
@@ -193,35 +274,53 @@ impl Page {
                 r.participants.len()
             ));
             item.note("Why it matters —", &t.impact);
+            for action in &actions {
+                item.note("Change —", &action.change);
+                item.note("Verify —", &action.verify);
+            }
+            item.note("Caveat —", &t.dissent);
             item.note("Evidence —", &t.evidence);
-            item.note("Dissent —", &t.dissent);
+            item.issue = Some(Box::new(Issue {
+                id: t.id.clone(),
+                headline: t.headline.clone(),
+                severity: t.severity.clone(),
+                confidence: t.confidence.clone(),
+                support: a.supporters.len(),
+                disputed: a.dissenters.len(),
+                earlier,
+                refinements,
+                impact: t.impact.clone(),
+                dissent: t.dissent.clone(),
+                evidence: t.evidence.clone(),
+                findings: t.findings.clone(),
+                actions,
+            }));
             if !short
                 || i == 0
                 || matches!(t.severity.as_str(), "critical" | "high")
                 || !t.dissent.is_empty()
                 || !a.dissenters.is_empty()
             {
-                visible.push(t.id.as_str());
                 takeaways.push(item);
             } else {
                 others.push(item);
             }
         }
-        section(&mut sections, "Key takeaways", false, takeaways);
-        section(&mut more, "Other takeaways", false, others);
-        let mut changes = vec![];
-        let mut others = vec![];
-        for a in &report.actions {
-            let mut item = Item::new(format!("{} · {}", a.takeaway, a.change));
-            item.note("Verify —", &a.verify);
-            if short && !visible.contains(&a.takeaway.as_str()) && !changes.is_empty() {
-                others.push(item);
-            } else {
-                changes.push(item);
-            }
-        }
-        section(&mut sections, "Recommended changes", false, changes);
-        section(&mut more, "Other changes", false, others);
+        section(&mut sections, "Key takeaways", true, takeaways);
+        section(&mut more, "Other takeaways", true, others);
+        // Failed checks can leave an orphaned action. Preserve it without
+        // silently attributing it to a different issue.
+        let changes = report
+            .actions
+            .iter()
+            .filter(|a| !report.takeaways.iter().any(|t| t.id == a.takeaway))
+            .map(|a| {
+                let mut item = Item::new(format!("{} · {}", a.takeaway, a.change));
+                item.note("Verify —", &a.verify);
+                item
+            })
+            .collect();
+        section(&mut sections, "Unlinked changes", false, changes);
         let questions = report
             .questions
             .iter()
@@ -242,8 +341,20 @@ impl Page {
         let coverage = r.coverage.iter().map(Item::new).collect();
         section(&mut sections, "Review limits", false, coverage);
         more.extend(history(r));
+        let mut subjects = r.sources.iter().filter(|s| !s.context);
+        let subject = match (subjects.next(), subjects.next()) {
+            (Some(s), None) if !matches!(s.name.as_str(), "stdin" | "inline") => Path::new(&s.name)
+                .file_name()
+                .unwrap_or_default()
+                .to_string_lossy()
+                .into_owned(),
+            _ => String::new(),
+        };
         Self {
             length,
+            subject,
+            recommendation: report.recommendation.clone(),
+            rationale: report.rationale.clone(),
             assessment: report.assessment.clone(),
             sections,
             history: more,
@@ -256,12 +367,35 @@ impl Page {
         let mut page = Self::new(r, length);
         let mut failures = r.remaining_failures.clone();
         let scrub = scrubber(r, inp);
+        scrub(&mut page.subject);
+        scrub(&mut page.recommendation);
+        scrub(&mut page.rationale);
         scrub(&mut page.assessment);
         failures.iter_mut().for_each(&scrub);
         for sec in page.sections.iter_mut().chain(&mut page.history) {
             for item in &mut sec.items {
                 scrub(&mut item.text);
+                scrub(&mut item.reference);
                 item.notes.iter_mut().for_each(&scrub);
+                if let Some(i) = &mut item.issue {
+                    for field in [
+                        &mut i.id,
+                        &mut i.headline,
+                        &mut i.severity,
+                        &mut i.confidence,
+                        &mut i.impact,
+                        &mut i.dissent,
+                        &mut i.evidence,
+                    ] {
+                        scrub(field);
+                    }
+                    i.findings.iter_mut().for_each(&scrub);
+                    for a in &mut i.actions {
+                        scrub(&mut a.takeaway);
+                        scrub(&mut a.change);
+                        scrub(&mut a.verify);
+                    }
+                }
             }
         }
         (page, failures)
@@ -287,6 +421,15 @@ impl Page {
         };
         let heading = if md { "## " } else { "" };
         let mut out = format!("{}{}\n", if md { "# " } else { "" }, title);
+        if !self.recommendation.trim().is_empty() {
+            out.push_str(&format!(
+                "\n{heading}What to change first\n\n{}\n",
+                line(&self.recommendation)
+            ));
+            if !self.rationale.trim().is_empty() {
+                out.push_str(&format!("\n{}\n", line(&self.rationale)));
+            }
+        }
         if !failures.is_empty() {
             out.push_str(&format!("\n{heading}Unresolved check failures\n\n"));
             for failure in failures {

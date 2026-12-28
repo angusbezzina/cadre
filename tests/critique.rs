@@ -69,7 +69,11 @@ fn page(env: &Env, id: &str) -> String {
 
 #[test]
 fn a_complete_review_merges_onboarding_friction_and_can_be_read_offline() {
-    let fixture: Value = serde_json::from_str(include_str!("fixtures/critique.json")).unwrap();
+    let mut fixture: Value = serde_json::from_str(include_str!("fixtures/critique.json")).unwrap();
+    fixture["report"]["recommendation"] =
+        json!("Let people create a project before setting up a team.");
+    fixture["report"]["rationale"] = json!("Setup prevents users from trying the product.");
+    fixture["report"]["takeaways"][0]["headline"] = json!("Team setup blocks the first project");
     let run: Value = serde_json::from_str(include_str!("fixtures/critique-run.json")).unwrap();
     let mut synthesis = fixture["report"].clone();
     synthesis["takeaways"][0]
@@ -134,6 +138,8 @@ fn a_complete_review_merges_onboarding_friction_and_can_be_read_offline() {
     }
     let html = fs::read_to_string(r["files"][0].as_str().unwrap()).unwrap();
     assert!(html.contains("Defer team settings"));
+    assert!(html.contains("Team setup blocks the first project"));
+    assert!(html.contains("Let people create a project before setting up a team."));
     assert!(!html.contains(source));
     assert_eq!(fs::read_to_string(&path).unwrap(), source);
     fs::write(&path, "Changed while the review was underway.").unwrap();

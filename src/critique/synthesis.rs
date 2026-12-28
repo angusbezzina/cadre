@@ -13,7 +13,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 const CHECKS: [&str; 6] = [
     "Evidence. The assessment follows from the supplied material and findings. Assumptions, coverage limitations and uncertainty are explicit. Citations support the claims.",
-    "Priority. The most consequential supported issue and the reason to act on it come first, regardless of its popularity. Severity, confidence and agreement are distinct.",
+    "Priority. The opening recommendation names the first change and the rationale explains its priority. Both follow from the findings. Severity, confidence and agreement are distinct. A clean review can omit the recommendation.",
     "Clarity. The report reads as one concise account. Repeated symptoms are consolidated without losing distinct causes. The reader needs no transcript or reviewer names.",
     "Completeness. Useful strengths, material dissent, and credible minority risks survive. Dismissals are justified by evidence. The report invents no issues, praise or work.",
     "Actionability. Changes address the causes, say what to do and how to tell it worked. Next steps follow dependency order. A clean subject may need no action.",
@@ -82,12 +82,15 @@ const OUTCOMES: &[&str] = &[
 // Agreement is filled from recorded positions, never from a model's estimate.
 pub(super) fn report_schema() -> Value {
     obj(vec![
+        ("recommendation", s()),
+        ("rationale", s()),
         ("assessment", s()),
         ("strengths", arr(s())),
         (
             "takeaways",
             arr(obj(vec![
                 ("id", s()),
+                ("headline", s()),
                 ("point", s()),
                 ("impact", s()),
                 ("evidence", s()),
@@ -126,7 +129,9 @@ pub(super) fn report_schema() -> Value {
 }
 
 const INSTRUCTIONS: &str = r#"Write one concise review for the person who owns this work. Synthesize the panel's findings and responses. Do not invent issues, infer agreement from silence, name reviewers in the prose, or repeat a transcript.
-- Open with your overall assessment and the most consequential change, if any. State what works and should be preserved in strengths.
+- In recommendation, name the most consequential change to make first. Start with a verb, one sentence under 20 words. In rationale, explain why this comes first in one or two short sentences. If no change is warranted leave both strings empty. Give a brief overall assessment, then state what to preserve in strengths.
+- Give each takeaway a distinct headline of at most 12 words naming the concrete problem. Make the point, impact, change and verification each one or two sentences, with no repeated introductions. Keep internal IDs in structured references only, never in reader-facing prose.
+- Describe material differences of opinion, not vote totals. Cadre counts support for the latest version only. Refinements and reactions before or during a revision do not confirm the revised wording.
 - Consolidate different symptoms of the same underlying cause into one takeaway. Keep distinct causes separate. Use IDs T1, T2, ... . For each, give the point, consequence (impact), concise evidence with a location or excerpt where possible, and the exact finding IDs supporting it. Keep dissent visible in dissent, including how you weighed it, or use an empty string if none.
 - Order by impact, critical to low. A documented critical risk from one reviewer comes before a popular cosmetic preference. Base confidence on the evidence, never the vote count. Qualify inferences and missing evidence. Only observed evidence can warrant high confidence.
 - For each takeaway, give a practical action linked by its takeaway ID, and say how to verify the result. Resolve incompatible advice using evidence. If the evidence cannot decide, put the alternatives together in one open question, identify the finding IDs and say how to resolve it. Never prescribe incompatible actions together.
@@ -163,10 +168,7 @@ fn agreement(links: &[&Finding], roster: &[Reviewer]) -> Agreement {
             if f.label == p.label {
                 supports = true;
             } else if let Some(vote) = f.responses.iter().rev().find(|v| v.label == p.label) {
-                if f.responses
-                    .iter()
-                    .any(|r| r.revision.is_some() && r.round >= vote.round)
-                {
+                if f.superseded(vote) {
                     uncertain = true;
                 } else {
                     match vote.stance.as_str() {
@@ -435,7 +437,7 @@ fn editorial_checks(
     material: &str,
     report: &str,
 ) -> anyhow::Result<Vec<Check>> {
-    let prompt = format!("{material}\n\n{report}\n\nIndependently assess the finished report as a whole. Check the quality of the review, not whether the subject has serious problems. A supported critical finding or unresolved substantive disagreement is valid. Use each numbered criterion exactly once. Set check to its number as a string, pass to a boolean, and give a brief, specific reason. For each failure identify the passage, the problem and the needed correction.\n\n{}",checklist());
+    let prompt = format!("{material}\n\n{report}\n\nIndependently assess the finished report as a whole. Check the quality of the review, not whether the subject has serious problems. A supported critical finding or unresolved substantive disagreement is valid. Cadre computes agreement on the current findings. Uncertain includes refinements and votes cast before or during a revision, even if supportive then. Use each numbered criterion exactly once. Set check to its number as a string, pass to a boolean, and give a brief, specific reason. For each failure identify the passage, the problem and the needed correction.\n\n{}",checklist());
     let tag = if attempt == 1 { "check" } else { "check.2" };
     let outs = fan_out(
         ctx,
