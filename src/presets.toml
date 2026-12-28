@@ -179,6 +179,7 @@ usage = "/usage"
 
 [agents.goose]
 kind = "exec"
+supports_grounding = false
 description = "Goose (Block) with the provider it is configured for"
 command = "goose"
 args = ["run", "-q", "-i", "-", "--no-session", "--no-profile", "--output-format", "stream-json"]
@@ -206,6 +207,7 @@ error_text = "/error"
 
 [agents.crush]
 kind = "exec"
+supports_grounding = false
 description = "Crush (Charm) with the provider it is configured for"
 command = "crush"
 # The system prompt replaces Crush's own (and its AGENTS.md loading) from a
@@ -281,6 +283,7 @@ usage = "/usage"
 
 [agents.amp]
 kind = "exec"
+supports_grounding = false
 description = "Amp (Sourcegraph) on your Amp account"
 command = "amp"
 args = ["-x", "--stream-json", "--no-ide", "--settings-file", "{files}/settings.json"]

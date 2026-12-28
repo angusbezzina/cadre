@@ -42,7 +42,8 @@ impl Env {
         self.cadre_stdin(args, None)
     }
 
-    pub fn cadre_stdin(&self, args: &[&str], stdin: Option<&str>) -> Output {
+    /// Build a fully isolated invocation for tests that also need to signal it.
+    pub fn command(&self, args: &[&str]) -> Command {
         let mut c = Command::new(env!("CARGO_BIN_EXE_cadre"));
         c.args(args)
             .current_dir(self.dir.join("work"))
@@ -59,7 +60,11 @@ impl Env {
         for (k, v) in &self.vars {
             c.env(k, v);
         }
-        let mut child = c.spawn().unwrap();
+        c
+    }
+
+    pub fn cadre_stdin(&self, args: &[&str], stdin: Option<&str>) -> Output {
+        let mut child = self.command(args).spawn().unwrap();
         if let Some(s) = stdin {
             child.stdin.take().unwrap().write_all(s.as_bytes()).unwrap();
         } else {

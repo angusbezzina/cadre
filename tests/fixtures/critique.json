@@ -1,0 +1,312 @@
+{
+  "schemaVersion": 9,
+  "run": "20261228-120000-0001",
+  "kind": "critique",
+  "brief": "Assess onboarding",
+  "sources": [
+    {
+      "id": "S1",
+      "name": "onboarding.md",
+      "context": false,
+      "truncated": false
+    }
+  ],
+  "source_run": null,
+  "review_type": "product",
+  "criteria": [
+    "value",
+    "differentiation",
+    "usability",
+    "adoption",
+    "viability"
+  ],
+  "grounded": false,
+  "coverage": [],
+  "roster": [
+    "north",
+    "west",
+    "east"
+  ],
+  "roster_source": "configured roster",
+  "participants": [
+    {
+      "agent": "north",
+      "label": "A",
+      "model": "fake",
+      "failed": null
+    },
+    {
+      "agent": "west",
+      "label": "B",
+      "model": "fake",
+      "failed": null
+    },
+    {
+      "agent": "east",
+      "label": "C",
+      "model": "fake",
+      "failed": null
+    }
+  ],
+  "findings": [
+    {
+      "id": "A1",
+      "label": "A",
+      "group": "A1",
+      "original": {
+        "kind": "concern",
+        "point": "Onboarding delays the first project.",
+        "source": "S1",
+        "location": "onboarding.md, line 1",
+        "evidence": "Require all twelve fields, including team settings, before the first project.",
+        "basis": "observed",
+        "impact": "People may leave before they see a working project.",
+        "change": "Defer optional setup.",
+        "severity": "high",
+        "confidence": "high"
+      },
+      "responses": [
+        {
+          "round": 1,
+          "label": "B",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "C",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "A",
+          "stance": "defend",
+          "reason": "The project is gated on configuration.",
+          "revision": null
+        }
+      ]
+    },
+    {
+      "id": "B1",
+      "label": "B",
+      "group": "A1",
+      "original": {
+        "kind": "concern",
+        "point": "The form makes all twelve fields mandatory.",
+        "source": "S1",
+        "location": "onboarding.md, line 1",
+        "evidence": "Require all twelve fields, including team settings, before the first project.",
+        "basis": "observed",
+        "impact": "People may leave before they see a working project.",
+        "change": "Defer optional setup.",
+        "severity": "high",
+        "confidence": "high"
+      },
+      "responses": [
+        {
+          "round": 1,
+          "label": "A",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "C",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "B",
+          "stance": "defend",
+          "reason": "The project is gated on configuration.",
+          "revision": null
+        }
+      ]
+    },
+    {
+      "id": "C1",
+      "label": "C",
+      "group": "A1",
+      "original": {
+        "kind": "concern",
+        "point": "Team settings are requested before they are needed.",
+        "source": "S1",
+        "location": "onboarding.md, line 1",
+        "evidence": "Require all twelve fields, including team settings, before the first project.",
+        "basis": "observed",
+        "impact": "People may leave before they see a working project.",
+        "change": "Defer optional setup.",
+        "severity": "high",
+        "confidence": "high"
+      },
+      "responses": [
+        {
+          "round": 1,
+          "label": "A",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "B",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "C",
+          "stance": "defend",
+          "reason": "The project is gated on configuration.",
+          "revision": null
+        }
+      ]
+    },
+    {
+      "id": "A2",
+      "label": "A",
+      "group": "A2",
+      "original": {
+        "kind": "strength",
+        "point": "The example workspace shows the outcome.",
+        "source": "S1",
+        "location": "line 1",
+        "evidence": "Show an example workspace.",
+        "basis": "observed",
+        "impact": "People see what they can build.",
+        "change": "",
+        "severity": "low",
+        "confidence": "high"
+      },
+      "responses": [
+        {
+          "round": 1,
+          "label": "B",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "C",
+          "stance": "support",
+          "reason": "The setup requirement is explicit.",
+          "revision": null
+        },
+        {
+          "round": 1,
+          "label": "A",
+          "stance": "defend",
+          "reason": "The project is gated on configuration.",
+          "revision": null
+        }
+      ]
+    }
+  ],
+  "rounds_used": 1,
+  "max_rounds": 1,
+  "stop_reason": "resolved",
+  "lead": "north",
+  "report": {
+    "assessment": "Keep the preview and let people create a project before configuring their team.",
+    "strengths": [
+      "The example workspace shows what a finished project looks like."
+    ],
+    "takeaways": [
+      {
+        "id": "T1",
+        "point": "Setup blocks the first useful action.",
+        "impact": "People may leave before trying the product.",
+        "evidence": "Onboarding requires all twelve fields, including team settings, before the first project.",
+        "severity": "high",
+        "confidence": "high",
+        "findings": [
+          "A1",
+          "B1",
+          "C1"
+        ],
+        "dissent": "",
+        "agreement": {
+          "status": "unanimous",
+          "supporters": [
+            "A",
+            "B",
+            "C"
+          ],
+          "dissenters": [],
+          "uncertain": [],
+          "missing": []
+        }
+      }
+    ],
+    "actions": [
+      {
+        "takeaway": "T1",
+        "change": "Defer team settings until the first invitation.",
+        "verify": "Compare the share of new accounts creating a project on day one against the current flow."
+      }
+    ],
+    "questions": [],
+    "next_steps": [
+      "Measure the current activation rate.",
+      "Test the shorter form with a small cohort before rollout."
+    ],
+    "dispositions": [
+      {
+        "finding": "A1",
+        "outcome": "merged",
+        "reason": "The same setup requirement delays activation."
+      },
+      {
+        "finding": "B1",
+        "outcome": "merged",
+        "reason": "The same setup requirement delays activation."
+      },
+      {
+        "finding": "C1",
+        "outcome": "merged",
+        "reason": "The same setup requirement delays activation."
+      },
+      {
+        "finding": "A2",
+        "outcome": "preserved",
+        "reason": "The preview demonstrates value."
+      }
+    ]
+  },
+  "judges": [
+    "west",
+    "east"
+  ],
+  "checks": [
+    {
+      "attempt": 1,
+      "by": "cadre",
+      "failures": []
+    },
+    {
+      "attempt": 1,
+      "by": "west",
+      "failures": []
+    },
+    {
+      "attempt": 1,
+      "by": "east",
+      "failures": []
+    }
+  ],
+  "revisions": 0,
+  "check_stop_reason": "passed",
+  "remaining_failures": [],
+  "files": [
+    "/example/out/critique.html"
+  ],
+  "run_dir": "/example"
+}

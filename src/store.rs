@@ -34,7 +34,8 @@ use std::sync::Mutex;
 /// result); `collab revise` makes a new run linked to its `parent_run`; pages
 /// carry how they were made (bundle `process`, kinds `doc` and `files`);
 /// one-pagers default to HTML.
-pub const SCHEMA_VERSION: u32 = 8;
+/// 9: independent critique runs, finding history, consolidated report and checks.
+pub const SCHEMA_VERSION: u32 = 9;
 
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct ContextDoc {
@@ -121,6 +122,7 @@ pub struct CollabInputs {
 #[allow(clippy::large_enum_variant)]
 pub enum RunInputs {
     Debate(DebateInputs),
+    Critique(crate::critique::CritiqueInputs),
     Collab(CollabInputs),
 }
 

@@ -4,6 +4,7 @@
 //! own, `cadre share` (with `--dry-run` to preview files and warnings first).
 
 use crate::config::{Config, Format};
+use crate::critique::{self, CritiqueResult};
 use crate::debate::Verdict;
 use crate::exit::{exit, FAILED, USAGE};
 use crate::recipes::{self, display_name, EmitOpts, Who};
@@ -303,6 +304,15 @@ pub fn render_run(dir: &Path, need_html: bool) -> Result<Rendered> {
     })?;
     let bundle = crate::bundle::Bundle::for_share(dir)?;
     let bundle_json = serde_json::to_string_pretty(&bundle)?;
+    if result["kind"] == "critique" {
+        return Ok(Rendered {
+            html: need_html.then(|| crate::bundle::render_viewer(&bundle, None)),
+            title: bundle.title,
+            md: bundle.markdown,
+            json: bundle_json,
+            source: String::new(), // the bundle includes all disclosed review material
+        });
+    }
     if result["kind"] == "debate" {
         let v: Verdict = serde_json::from_value(result.clone()).map_err(|e| {
             exit(
@@ -360,6 +370,7 @@ pub fn rerender(dir: &Path) -> Result<Vec<PathBuf>> {
     let extra = match &inputs {
         Some(RunInputs::Debate(i)) => i.out.clone(),
         Some(RunInputs::Collab(i)) => i.out.clone(),
+        Some(RunInputs::Critique(i)) => i.out.clone(),
         None => None,
     };
     if let Some(o) = extra {
@@ -369,6 +380,7 @@ pub fn rerender(dir: &Path) -> Result<Vec<PathBuf>> {
             match &inputs {
                 Some(RunInputs::Debate(i)) => i.cwd.join(o),
                 Some(RunInputs::Collab(i)) => i.cwd.join(o),
+                Some(RunInputs::Critique(i)) => i.cwd.join(o),
                 None => o,
             }
         };
@@ -377,6 +389,29 @@ pub fn rerender(dir: &Path) -> Result<Vec<PathBuf>> {
         }
     }
     let mut written = Vec::new();
+    if let Some(RunInputs::Critique(i)) = &inputs {
+        let r: CritiqueResult = serde_json::from_value(result)?;
+        for d in dests {
+            // The link changes the local HTML share menu only. A later
+            // critique may have reused the same external output directory.
+            let page = d.join("critique.html");
+            if !page.exists() {
+                continue;
+            }
+            critique::guard_path(i, &page)?;
+            let html = std::fs::read_to_string(&page)?;
+            let saved = html
+                .split_once(r#"id="cadre-bundle">"#)
+                .and_then(|(_, body)| body.split_once("</script>"))
+                .and_then(|(body, _)| serde_json::from_str::<Value>(body).ok());
+            if let Some(saved) = saved.filter(|b| b["run"] == r.run) {
+                let length =
+                    serde_json::from_value(saved["critique"]["length"].clone()).unwrap_or(i.length);
+                written.push(critique::write(&r, i, &d, length, Format::Html)?);
+            }
+        }
+        return Ok(written);
+    }
     if result["kind"] == "debate" {
         let Ok(v) = serde_json::from_value::<Verdict>(result) else {
             return Ok(written);
@@ -581,6 +616,12 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
         .file_name()
         .map(|n| n.to_string_lossy().to_string())
         .unwrap_or_default();
+    let inputs: Option<RunInputs> = read_json(&dir.join("run.json"))
+        .ok()
+        .and_then(|r| serde_json::from_value(r["inputs"].clone()).ok());
+    if let Some(RunInputs::Critique(i)) = &inputs {
+        critique::guard_path(i, &dir.join(SHARES))?;
+    }
     if a.remove {
         return remove(&dir, &run_id, cfg, a.json);
     }
@@ -603,6 +644,11 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
     if let Some(html) = &page.html {
         files.push((html_path.clone(), html.clone()));
     }
+    if let Some(RunInputs::Critique(i)) = &inputs {
+        for (p, _) in &files {
+            critique::guard_path(i, p)?;
+        }
+    }
     for (p, body) in &files {
         std::fs::write(p, body)?;
     }
@@ -612,12 +658,13 @@ pub fn cmd(a: Args, cfg: &Config) -> Result<i32> {
         None => "a secret GitHub gist".to_string(),
     };
     let mut warnings = Vec::new();
-    let inputs: Option<RunInputs> = read_json(&dir.join("run.json"))
-        .ok()
-        .and_then(|r| serde_json::from_value(r["inputs"].clone()).ok());
     let (grounded, cwd, context) = match &inputs {
         Some(RunInputs::Debate(i)) => (i.grounded, i.cwd.clone(), i.context.clone()),
         Some(RunInputs::Collab(i)) => (i.grounded, i.cwd.clone(), i.context.clone()),
+        Some(RunInputs::Critique(i)) => {
+            warnings.push("the critique includes review history and potentially sensitive evidence excerpts from the subject or context. Inspect both the Markdown and cadre.json before sharing".into());
+            (i.grounded, i.cwd.clone(), vec![])
+        }
         None => (false, PathBuf::new(), vec![]),
     };
     if grounded {

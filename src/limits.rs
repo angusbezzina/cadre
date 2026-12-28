@@ -4,18 +4,17 @@
 
 use serde::{Deserialize, Serialize};
 
-/// How much of a debate's result the terminal and the report show. Each level
+/// How much of a debate or critique the terminal and the report show. Each level
 /// holds the one before it; the JSON always carries the whole brief.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum Length {
-    /// The decision and its paragraph, the three strongest arguments and the
-    /// top counterargument.
+    /// The conclusion and highest-priority points.
     Short,
-    /// The whole brief and the scores: one page.
+    /// The full brief or consolidated review.
     #[default]
     Page,
-    /// The page, then what was conceded, the judges' reasons and every turn.
+    /// Include the panel discussion and evidence behind the result.
     Full,
 }
 

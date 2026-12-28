@@ -1,23 +1,49 @@
 ---
 name: cadre
-description: Convene the other AI agents on this machine (Claude Code, Codex, Antigravity, opencode, Copilot, Qwen Code, Kimi, local model servers such as Ollama, and hosted APIs) to debate a question and return a decision with the arguments for it and the counterarguments against it, or to collaborate on any document, a one-pager, a mock UI, a set of files or a beads epic. Use when a decision would benefit from independent second opinions from other models, or when the user asks to debate something, get other models' views, or have the agents collaborate.
+description: Convene the other AI agents on this machine (Claude Code, Codex, Antigravity, opencode, Copilot, Qwen Code, Kimi, local model servers such as Ollama, and hosted APIs) to debate a question, critique a proposal, product or code change, or collaborate on a document, one-pager, mock UI, set of files or Beads epic. Use when the user wants independent second opinions, a consolidated review, a decision with arguments and counterarguments, or a jointly written artifact.
 ---
 
 # cadre
 
-cadre runs the agent CLIs the user is already signed in to, has them debate or draft independently, and returns one JSON result. `cadre prime` prints the current commands, flags and exit codes; trust it over this file if they differ.
+cadre runs the user's configured agents and returns one JSON result. `cadre prime` prints the current commands, flags and exit codes. Trust it over this file if they differ.
 
 ## When to use it
 
-- A real decision with trade-offs where other models' independent views help: architecture, tooling, a plan, a review of a design.
-- The user asks to debate, get a second opinion from other models, or have the agents collaborate.
+- Choose `debate` for a decision with trade-offs.
+- Choose `critique` for feedback on existing work, including a design, proposal, code diff or prior Cadre artifact.
+- Choose `collab` to create or revise an artifact.
 
-Not for facts one lookup answers, for edits to code, or for anything urgent: a debate takes several minutes.
+Runs take several minutes. Use a direct lookup for simple facts.
 
 ## Before the first run
 
 1. `cadre --version`. If it is missing, tell the user and offer to install it; don't install without asking. Install: `curl -fsSL https://raw.githubusercontent.com/angusbezzina/cadre/main/install.sh | sh`, or `cargo install --git https://github.com/angusbezzina/cadre`.
 2. `cadre doctor --json`. It needs at least two working agents. Read `roster` (the agents that will actually run) — not `usable` (which may include agents outside the default roster; `usable_agents` marks `in_roster` for each). If `roster` has fewer than two, relay what `problems` says to fix (install one, or sign in).
+
+## Critiquing existing work
+
+Check consent before sharing the subject, supporting files or saved content with **every vendor in the roster**. Use `--grounded` only with permission to let those agents read the live working directory. Access varies by adapter. A review ends at feedback. Only edit files or publish a link if separately requested.
+
+```sh
+cadre critique "Offer a sample workspace before signup." --json
+cadre critique "Test feasibility" --type proposal --from plan.md --json
+cadre critique "Assess onboarding" --type product --from flow.md --context research.md --json
+git diff main | cadre critique "Check for regressions" --type code --from - --json
+# After a finished debate or collaboration
+cadre critique --run last --json
+```
+
+A brief or stdin is the subject. With repeatable `--from FILE` or `--run ID`, the brief sets the focus. Use stdin once. `--run` extracts a finished collab artifact or debate decision and its reasoning. It does not inherit private context or grounding. `--type auto` infers criteria from the subject and uses `general` if ambiguous.
+
+The first roster member leads unless overridden by `--lead`. `--rounds` sets peer challenge rounds (0–3, default 1). Independent checks of the final review still run at zero, with up to one correction and recheck. `--length short|page|full` changes the presentation only. The default is the configured length or `page`. Cadre writes `critique.html` or `critique.md` with `--format md`.
+
+Read the complete stdout object (`cadre schema critique`). Progress events go to stderr. Relay one concise account in the following order.
+
+1. Flag `remaining_failures`, limitations in `coverage` and any `participants[].failed`. Exit 7 means the saved report has unresolved checks. Exit 0 can still carry critical findings or disagreement.
+2. Lead with `report.assessment` and any strengths worth preserving. For each priority issue in `report.takeaways`, explain the evidence, impact and recommended change. Match `report.actions[].takeaway` to the takeaway's `id` and include `verify`. Keep important dissent explicit. Severity, confidence and agreement are separate.
+3. Give the open decisions in `report.questions`, what would resolve them, and `report.next_steps` in order. Omit empty sections. If no changes are warranted, say so. Link `files[0]`.
+
+Use `findings` and `report.dispositions` for provenance when asked. `cadre show last --length full --json` re-renders without new model calls. `cadre resume ID` completes an interruption. `cadre rerun ID` sends the saved snapshot to reviewers again.
 
 ## Running a debate
 
@@ -26,9 +52,9 @@ Not for facts one lookup answers, for edits to code, or for anything urgent: a d
 - **Pick a length from what the user asked for:** a quick answer is `--length short`, a normal request is the default `page`, and "show me everything" or "the whole debate" is `--length full`. The JSON always holds the whole brief; length changes what the terminal and the report show.
 - **Limits.** If the user wants longer or shorter answers, pass `--limit detail=100,argument=40` (`cadre prime` lists the keys).
 - Always pass `--json` and read the one JSON object on stdout; stderr carries progress events. Run it in the background when you can.
-- Exit codes: 0 done · 5 a tie (still a result: relay it) · 7 collab checks still failed (artifact written; report `remaining_failures`) · 2 bad usage · 3 too few agents · 4 too many agents failed · 6 timeout · 130 cancelled (`cadre resume <run>` finishes it).
+- Exit codes: 0 done · 5 a tie (still a result: relay it) · 7 collab or critique checks still failed (output saved with `remaining_failures`) · 2 bad usage · 3 too few agents · 4 too many agents failed · 6 timeout · 130 cancelled (`cadre resume <run>` finishes it).
 
-## Relaying the result
+## Relaying a debate
 
 Use this shape at every length; a shorter length only means fewer items:
 
@@ -74,11 +100,11 @@ If an agent drops out with "Operation not permitted", your own sandbox stopped c
 
 ## Sharing a result
 
-Every page (`debate.html`, `doc.html`, `onepager.html`, `mock.html`, `files.html`) embeds Cadre's interactive viewer and carries a Share menu (copy as Markdown, download a clean offline copy, save as Summary or Full PDF), so pointing the user at the local file is often enough. `cadre show <run> --format md --json` writes the page as Markdown (including the panel-movement table) to paste into a doc or issue.
+Every page (`debate.html`, `critique.html`, `doc.html`, `onepager.html`, `mock.html`, `files.html`) embeds Cadre's interactive viewer and carries a Share menu (copy as Markdown, download a clean offline copy, save as Summary or Full PDF), so pointing the user at the local file is often enough. `cadre show <run> --format md --json` writes the page as Markdown to paste into a doc or issue.
 
 A live interactive link means uploading the run. Run `cadre share` only when the user asks for a link, never on your own:
 
-1. If the user asks to preview first (or the run was grounded / given sensitive files), run `cadre share [<run>] --dry-run --json` and report the files and any warnings.
+1. If the user asks to preview first, or the run used grounding or sensitive files, run `cadre share [<run>] --dry-run --json` and report the files and any warnings. For a critique, inspect both the Markdown and `cadre.json`. Review history and evidence excerpts can contain sensitive material even though the raw source snapshots are excluded.
 2. When they ask to share: run `cadre share [<run>] --json` (defaults to the latest run; uploads `<slug>.md` and `cadre.json` to a secret GitHub gist), and give them `url` (the live interactive viewer link `https://angusbezzina.github.io/cadre/view/#g=<owner>/<id>`, plus `gist_url` as fallback). `cadre share [<run>] --remove --json` takes it down.
 
 Never call cadre from inside a turn that cadre started.

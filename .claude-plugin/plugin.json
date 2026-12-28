@@ -1,7 +1,7 @@
 {
   "name": "cadre",
-  "description": "Have the other AI agents on your machine debate a question and return a decision with its arguments and counterarguments, or collaborate on any document, a one-pager, a mock, a set of files or an epic. Needs the cadre binary (see the README).",
-  "version": "0.8.0",
+  "description": "Ask the other AI agents on your machine to debate a decision, critique a proposal, product or code change, or collaborate on a document, mock, set of files or epic. Requires the cadre binary (see README).",
+  "version": "0.9.0",
   "author": {
     "name": "angusbezzina",
     "url": "https://github.com/angusbezzina"
@@ -11,6 +11,7 @@
   "license": "MIT",
   "keywords": [
     "debate",
+    "critique",
     "agents",
     "second-opinion",
     "codex",

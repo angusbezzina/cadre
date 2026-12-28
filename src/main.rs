@@ -2,6 +2,7 @@ mod agent;
 mod bundle;
 mod collab;
 mod config;
+mod critique;
 mod debate;
 mod discover;
 mod edits;
@@ -35,7 +36,7 @@ use store::{CollabInputs, ContextDoc, DebateInputs, RunInputs, Store};
 #[command(
     name = "cadre",
     version,
-    about = "Convene the AI agents on your machine to debate a question or collaborate on an artifact.",
+    about = "Convene the AI agents on your machine to debate a question, collaborate on an artifact or critique existing work.",
     after_help = "Start here: `cadre agents`, then `cadre debate \"<question>\"`. For agents: `cadre prime`."
 )]
 struct Cli {
@@ -64,6 +65,11 @@ enum Cmd {
         after_help = "Examples:\n  cadre debate \"Monorepo or polyrepo for three services?\"\n  cadre debate - --agents claude,codex --rounds 2 --json < question.md"
     )]
     Debate(DebateArgs),
+    /// Review existing work and return one prioritised set of changes with evidence
+    #[command(
+        after_help = "Examples:\n  cadre critique \"Can we ship this?\" --from plan.md\n  git diff main | cadre critique --type code --from -\n  cadre critique --run last\n\nEvery reviewer receives the supplied material. Use --grounded only to allow access to the current folder."
+    )]
+    Critique(critique::Args),
     /// Collaborate on any artifact: a document (the default), onepager, mock, epic, files or one of your recipes
     #[command(
         after_help = "Recipes: doc (the default when none is named), onepager, mock, epic, files, and any folder in ~/.config/cadre/recipes or ./.cadre/recipes (`cadre recipes`).\n\nExamples:\n  cadre collab \"Write release notes for v2 from the changelog\" --context CHANGELOG.md\n  cadre collab doc \"Tighten this README for new users\" --from README.md --out out\n  cadre collab onepager \"Should we move sign-in to passkeys?\" --out .\n  cadre collab mock \"Billing settings with a danger zone\" --shell web --out .\n  cadre collab files \"A Makefile and CI workflow for this crate\" --out ci\n  cadre collab epic \"Offline mode\" && cadre apply last --yes\n  cadre collab revise last \"Shorter, and lead with the install step\"\n  cadre collab onepager \"...\" --rounds 3 --format md"
@@ -79,7 +85,7 @@ enum Cmd {
     /// Show a finished run's result; re-render its page with --length, --format (md or html) or --template
     Show {
         run: String,
-        /// A debate: re-render the terminal output and debate.html at this length
+        /// Re-render a debate or critique at this length
         #[arg(long)]
         length: Option<Length>,
         #[arg(long)]
@@ -107,7 +113,7 @@ enum Cmd {
     },
     /// Finish an interrupted run without repeating finished turns
     Resume { run: String },
-    /// Run a finished debate or collab again, with its settings unless you change them
+    /// Run a finished run again, with its settings unless you change them
     #[command(
         after_help = "Examples:\n  cadre rerun last\n  cadre rerun 20261127-181608-3a1d --agents claude,codex --rounds 1 --judge panel\n  cadre rerun 20261129-200000-3f2a --agents claude,codex,agy --lead codex"
     )]
@@ -220,6 +226,7 @@ enum SkillCmd {
 #[derive(Clone, Copy, ValueEnum)]
 enum SchemaName {
     Verdict,
+    Critique,
     Collab,
     Event,
     Share,
@@ -273,7 +280,7 @@ struct RerunArgs {
     /// Agents to convene instead, comma-separated (agent or agent:model)
     #[arg(long, value_delimiter = ',')]
     agents: Vec<String>,
-    /// Collab only: the agent that synthesises the drafts (one of the agents)
+    /// Collab or critique lead (one of the agents)
     #[arg(long)]
     lead: Option<String>,
     /// Collab onepager only: auto (default), decision (memo) or artifact (finished copy)
@@ -282,13 +289,13 @@ struct RerunArgs {
     /// Collab only: allow substituting another usable agent outside the roster when a draft fails
     #[arg(long)]
     substitute: bool,
-    /// Debate only: rebuttal rounds after the openings
+    /// Debate rebuttal rounds or critique challenge rounds (0 to 3 for critique)
     #[arg(long)]
     rounds: Option<u32>,
     /// Debate only: an agent, or `panel`
     #[arg(long)]
     judge: Option<String>,
-    /// Debate only: how much of the result to show: short, page or full
+    /// Debate or critique: how much of the result to show: short, page or full
     #[arg(long)]
     length: Option<Length>,
     /// Debate only: override a length limit, e.g. detail=100 (repeatable or comma-separated)
@@ -376,6 +383,7 @@ fn run(cmd: Cmd, json: bool) -> Result<i32> {
         Cmd::Agents { all, sub } => cmd_agents(sub, all, json),
         Cmd::Doctor { all } => cmd_doctor(all, json),
         Cmd::Debate(a) => cmd_debate(a, json),
+        Cmd::Critique(a) => critique::start(a, json),
         Cmd::Collab(a) => cmd_collab(a, json),
         Cmd::Apply { run, yes } => {
             let dir = store::resolve(&run)?;
@@ -473,6 +481,11 @@ fn guard_depth() -> Result<()> {
 }
 
 fn read_input(arg: Option<String>, what: &str) -> Result<String> {
+    Ok(read_verbatim(arg, what)?.trim().to_owned())
+}
+
+// Preserve indentation and line endings when the input is a review subject.
+fn read_verbatim(arg: Option<String>, what: &str) -> Result<String> {
     let text = match arg.as_deref() {
         Some("-") | None => {
             if std::io::stdin().is_terminal() {
@@ -490,7 +503,7 @@ fn read_input(arg: Option<String>, what: &str) -> Result<String> {
     if text.trim().is_empty() {
         return Err(exit(USAGE, format!("the {what} is empty")));
     }
-    Ok(text.trim().to_string())
+    Ok(text)
 }
 
 fn read_context(paths: &[PathBuf]) -> Result<Vec<ContextDoc>> {
@@ -858,6 +871,7 @@ fn cmd_revise(a: CollabArgs, json: bool) -> Result<i32> {
         .map_err(|e| exit(USAGE, format!("run {} cannot be read: {e}", dir.display())))?
     {
         RunInputs::Collab(c) => c,
+        RunInputs::Critique(_) => return Err(exit(USAGE, "only collab runs can be revised")),
         RunInputs::Debate(_) => {
             return Err(exit(
                 USAGE,
@@ -1062,12 +1076,13 @@ fn cmd_resume(run: &str, json: bool) -> Result<i32> {
     let store = Store::open(run, json)?;
     store.note("resuming; finished turns are replayed from disk");
     match store.inputs()? {
+        RunInputs::Critique(i) => critique::finish(&cfg, &store, &i, json),
         RunInputs::Debate(i) => finish_debate(&cfg, &store, &i, json),
         RunInputs::Collab(i) => finish_collab(&cfg, &store, &i, json),
     }
 }
 
-/// A new run of an old debate or collab: its question or brief, context and
+/// A new run of a previous workflow with its saved material, context and
 /// folder, with the settings it ran under except those given here.
 fn cmd_rerun(a: RerunArgs, json: bool) -> Result<i32> {
     guard_depth()?;
@@ -1077,6 +1092,7 @@ fn cmd_rerun(a: RerunArgs, json: bool) -> Result<i32> {
     let inputs: RunInputs = serde_json::from_value(run["inputs"].clone())
         .map_err(|e| exit(USAGE, format!("run {} cannot be read: {e}", dir.display())))?;
     let mut inputs = match inputs {
+        RunInputs::Critique(i) => return critique::rerun(&cfg, a, i, json),
         RunInputs::Debate(d) => d,
         RunInputs::Collab(c) => return rerun_collab(&cfg, a, c, &run, json),
     };
@@ -1223,6 +1239,15 @@ fn cmd_show(
         )
     })?;
     let v: Value = serde_json::from_str(&text)?;
+    if v["kind"] == "critique" {
+        if template.is_some() {
+            return Err(exit(
+                USAGE,
+                "critique uses its built-in viewer and takes no --template",
+            ));
+        }
+        return critique::show(&dir, v, length, format, out, json);
+    }
     if v["kind"] == "debate" {
         let rerender = length.is_some() || format.is_some() || out.is_some();
         if template.is_some() {
@@ -1341,8 +1366,14 @@ fn cmd_runs(limit: usize, json: bool) -> Result<i32> {
             let run: Value = std::fs::read_to_string(dir.join("run.json")).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or(Value::Null);
             let result: Option<Value> = std::fs::read_to_string(dir.join("result.json")).ok().and_then(|t| serde_json::from_str(&t).ok());
             let i = &run["inputs"];
-            let subject = i["question"].as_str().or(i["brief"].as_str()).unwrap_or("");
+            let subject = if i["kind"] == "critique" {
+                i["source_run"].as_str().or_else(|| match i["sources"][0]["name"].as_str() {
+                    Some("inline" | "stdin") => i["sources"][0]["text"].as_str(),
+                    other => other,
+                })
+            } else { i["question"].as_str().or(i["brief"].as_str()) }.unwrap_or("");
             let summary = result.as_ref().map(|r| match r["kind"].as_str() {
+                Some("critique") => format!("{} takeaways, {} failed checks", r["report"]["takeaways"].as_array().map_or(0, Vec::len), r["remaining_failures"].as_array().map_or(0, Vec::len)),
                 Some("debate") => r["winner"]["agent"].as_str().map(|a| format!("winner {a}")).unwrap_or_else(|| r["outcome"].as_str().unwrap_or("").to_string()),
                 _ => r["files"].as_array().map(|f| format!("{} files", f.len())).unwrap_or_default(),
             });
@@ -1763,6 +1794,7 @@ fn output_schema(name: SchemaName) -> Value {
     let nullable = json!({"type": ["string", "null"]});
     let agent_ref = json!({"type": ["object", "null"], "properties": {"agent": str_, "model": nullable, "label": str_}});
     match name {
+        SchemaName::Critique => critique::schema(),
         SchemaName::Verdict => json!({
             "$schema": "https://json-schema.org/draft/2020-12/schema",
             "title": "cadre debate verdict",
@@ -1844,7 +1876,8 @@ fn output_schema(name: SchemaName) -> Value {
             "properties": {
                 "schemaVersion": {"const": store::SCHEMA_VERSION}, "run": str_, "ts": str_,
                 "type": {"enum": ["run_started", "phase_started", "turn_started", "turn_finished", "turn_failed", "phase_finished", "note", "run_finished"]},
-                "phase": {"type": "string", "description": "debate: opening, rebuttal.N, judge; collab: draft, critique, synthesis, convert, propose, review, decide, check[.N], fix[.N]"},
+                "kind": {"enum": ["debate","collab","critique"]},
+                "phase": {"type": "string", "description": "critique: review, challenge.N, defence.N, synthesis, check, fix, check.2. debate: opening, rebuttal.N, judge; collab: draft, critique, synthesis, convert, propose, review, decide, check[.N], fix[.N]"},
                 "agent": str_, "label": str_, "agents": strs, "mode": {"enum": ["fresh", "edit", "revise"]}, "max_rounds": {"type": "integer"}, "rounds_used": {"type": "integer"}, "stop_reason": str_,
                 "roster": strs, "roster_source": str_, "usable": strs, "outside_roster": strs,
                 "duration_ms": {"type": "integer"}, "cached": {"type": "boolean"}, "degraded": {"type": "boolean"}, "repaired": {"type": "boolean"}, "trimmed": {"type": "boolean"},
