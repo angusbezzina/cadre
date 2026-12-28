@@ -48,7 +48,13 @@ Cadre checks the finding IDs, evidence and action links. Reviewers other than th
 
 ### Reading a critique
 
-The default `page` shows the assessment, strengths, takeaways, changes and how to verify them, open decisions and sequenced next steps. Empty sections are omitted. `--length short` highlights the highest priorities and caveats. `--length full` includes the review history and checks. All lengths keep coverage gaps and failed checks visible. The configured `length` applies unless overridden. JSON always carries the complete result.
+The default HTML report opens with the first recommended change and why it matters. Each numbered issue keeps its fix, consequences, verification and caveats together. Open **Evidence and review history** to trace it to individual findings and responses. On longer reports, use the issue index to jump between problems. The report also includes strengths, open decisions and sequenced next steps.
+
+The support count covers the current version. A reviewer who commented before the author revised a finding may support the original without having confirmed the revision. The report distinguishes these earlier responses and suggested refinements from objections.
+
+Use `cadre show ID --format html --out DIR` to give a saved review the new layout without calling the agents again. The viewer uses the existing assessment and linked actions when a review predates the dedicated opening and headlines. Reformatting preserves any unresolved report checks.
+
+Empty sections are omitted. `--length short` highlights the highest priorities and caveats. `--length full` includes the review history and checks. All lengths keep coverage gaps and failed checks visible. The configured `length` applies unless overridden. JSON always carries the complete result.
 
 Use `--out DIR` to copy the offline `critique.html` report, or `--format md` for `critique.md`. Use `cadre runs` to find an ID, `cadre show last --length full --format md` to re-render without any model calls and `cadre resume ID` to finish an interrupted run. `cadre rerun ID` starts a new review of the saved snapshot. It accepts `--agents`, `--lead`, `--rounds`, `--length`, `--timeout`, `--grounded` and `--ungrounded`. Grounded access still uses the live directory.
 
@@ -58,7 +64,7 @@ Inspect `cadre schema critique` for the full JSON contract. For example, this ex
 cadre show last --json | jq '{review_type, criteria, report, coverage, remaining_failures, files}'
 ```
 
-Read `report.assessment` first. Match each `report.actions[].takeaway` to `report.takeaways[].id`, then follow its `findings` IDs to the original observations, evidence and responses in the top-level `findings`. `report.dispositions` explains what happened to every finding. `rounds_used` and `stop_reason` describe peer exchange. `judges`, `checks`, `revisions`, `check_stop_reason` and `remaining_failures` describe report quality.
+Read `report.recommendation` and `report.rationale` for the first change, then `report.assessment` for the overall evaluation. Older runs may omit those opening fields and `report.takeaways[].headline`. Match each `report.actions[].takeaway` to `report.takeaways[].id`, then follow its `findings` IDs to the original observations, evidence and responses in the top-level `findings`. `report.dispositions` explains what happened to every finding. `rounds_used` and `stop_reason` describe peer exchange. `judges`, `checks`, `revisions`, `check_stop_reason` and `remaining_failures` describe report quality.
 
 ## The judge
 

@@ -1005,7 +1005,75 @@ body[data-kind="critique"] .share-status { left: auto; right: 0; max-width: calc
 body[data-kind="critique"] .agents li { min-width: 0; max-width: 100%; }
 body[data-kind="critique"] .agent-chip { overflow-wrap: anywhere; }
 body[data-kind="critique"] .dlg-seg input:focus-visible + span { outline: 2px solid var(--focus); }
-body[data-kind="critique"] .board > .checks-warning { padding: 1rem; }
+.review-summary { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0.45rem 1.15rem; margin-top: 1rem; font: 550 var(--size-small)/1.5 var(--font-ui); }
+.review-summary a, .review-back, .review-index a { color: var(--ask); }
+.review-index:not([open]) { display: none; }
+.review-body { max-width: 66ch; text-wrap: pretty; }
+.review-body > * + * { margin-top: 0.6rem; }
+.review-body ul, .review-body ol { list-style: disc; padding-left: 1.35rem; }
+.review-body ol { list-style: decimal; }
+.review-body blockquote { margin: 0 1rem; color: var(--ink-soft); }
+.review-fold { margin-top: 0.75rem; font: var(--size-line)/1.55 var(--font-ui); }
+.review-fold > summary { width: fit-content; max-width: 100%; cursor: pointer; font: 600 var(--size-line)/1.45 var(--font-ui); color: var(--ask); padding-block: 0.3rem; }
+.review-fold > summary:hover { text-decoration: underline; text-underline-offset: 0.2em; }
+.review-fold[open] > summary { margin-bottom: 0.35rem; }
+.review-fold > summary small { font: 400 var(--size-small)/1.45 var(--font-ui); color: var(--ink-soft); margin-left: 0.6rem; }
+.review-checks > summary { color: color-mix(in oklab, var(--open) 75%, var(--ink)); }
+.review-checks ol { list-style: decimal; padding-left: 1.4rem; }
+.review-checks li + li { margin-top: 0.75rem; }
+.review-checks h3 { font-size: var(--size-line); margin: 0.75rem 0 0.25rem; }
+.review-index ol { list-style: decimal-leading-zero; padding-left: 1.8rem; }
+.review-index li::marker { color: var(--ink-soft); font-variant-numeric: tabular-nums; }
+.review-index a { display: block; text-decoration: none; padding: 0.35rem; line-height: 1.35; }
+.review-index a:hover { text-decoration: underline; }
+.review-index li + li { border-top: 1px solid var(--rule); }
+.review-issue, .review-index { scroll-margin-top: 1rem; }
+.review-issue .issue-number { font-variant-numeric: tabular-nums; }
+.review-issue .priority { margin-top: 0.4rem; display: block; color: var(--ink-soft); font: 600 var(--size-line)/1.4 var(--font-ui); }
+.review-issue .high { color: color-mix(in oklab, var(--open) 72%, var(--ink)); }
+.review-issue .critical { color: var(--against); }
+.issue-title { font: 700 var(--size-lead)/1.28 var(--font-text); letter-spacing: -0.005em; max-width: 51ch; text-wrap: pretty; }
+.issue-meta { color: var(--ink-soft); font: var(--size-small)/1.5 var(--font-ui); margin-top: 0.4rem; }
+.issue-field { margin-top: 1rem; }
+.issue-field h4 { margin: 0 0 0.18rem; font: 700 var(--size-line)/1.4 var(--font-display); }
+.issue-change h4 { color: var(--ask); }
+.issue-change .review-body { font-weight: 500; }
+.issue-change .review-fold { margin-top: 0.15rem; }
+.issue-change .review-fold > summary { font-size: var(--size-small); }
+.review-issue .issue-meta + .review-body { margin-top: 0.7rem; }
+.issue-evidence + .review-items { margin-top: 0.5rem; }
+.review-issue .issue-meta::first-letter, .review-issue .priority::first-letter { text-transform: uppercase; }
+.issue-verify, .issue-caveat { font: var(--size-line)/1.5 var(--font-ui); }
+.issue-caveat h4 { color: color-mix(in oklab, var(--open) 72%, var(--ink)); }
+.issue-evidence { color: var(--ink-soft); white-space: pre-wrap; }
+.review-fold .review-items { margin-top: 0.85rem; }
+.review-fold .review-fold { margin-top: 0.25rem; }
+.review-back { margin-top: 0.6rem; display: inline-block; font: 500 var(--size-small)/1.5 var(--font-ui); }
+body[data-kind="critique"] .strip h1 { overflow-wrap: anywhere; }
+body[data-kind="critique"] .board > section#decision { margin-top: 0; }
+body[data-kind="critique"] .board > section#decision + section { margin-top: 1.2rem; }
+body[data-kind="critique"] .board > section.review-issue { padding-top: 1.7rem; margin-top: 1.7rem; }
+body[data-kind="critique"] .board > section#decision + section.review-issue { margin-top: 0.25rem; }
+body[data-kind="critique"] .board > section > .review-items { max-width: none; }
+body[data-kind="critique"] .board .review-items > li { min-width: 0; }
+@media (max-width: 46rem) {
+  body[data-kind="critique"] .strip .agents { display: none; }
+  .review-issue .priority { display: inline; margin-left: 0.8rem; }
+  .review-fold > summary small { display: block; margin: 0.1rem 0 0 1.1rem; }
+  .review-fold > summary, .review-back { padding-block: 0.55rem; }
+  .review-summary { column-gap: 0.9rem; }
+  .review-index a { padding-block: 0.65rem; }
+}
+@media print {
+  .review-back, .review-index, .review-summary, html[data-print-full] .issue-trail .review-fold { display: none; }
+  .review-fold:not([open]):not(.review-checks) { display: none; }
+  .review-issue { break-inside: avoid; }
+  body[data-kind="critique"] .board > section.review-issue { margin-top: 0.9rem; padding-top: 0.9rem; }
+  .issue-field { margin-top: 0.45rem; }
+  .issue-title { font-size: 11pt; }
+  .review-history .review-items > li { break-inside: auto; }
+}
+
 
 /* Files */
 .file-set { max-width: var(--measure); margin: 0 auto; display: grid; gap: 1.25rem; }
@@ -3323,42 +3391,235 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
 
   // ---------- Critique Renderer ----------
 
+  // Old saved runs have an assessment but no dedicated opening or headlines.
+  // Extract whole sentences only. The original wording remains available.
+  function critiqueOpening(page, firstChange) {
+    var paragraphs = page.assessment.trim().split(/\r?\n\s*\r?\n/);
+    var change = (page.recommendation || "").trim();
+    if (!change && firstChange) {
+      var direct = paragraphs.find(function (p) {
+        return /^(?:the (?:most consequential|most important|first) change is to |start (?:by|with) |first, |(?:we |i )?recommend )/i.test(p);
+      });
+      change = firstSentences(direct || firstChange, 1).replace(/^the (?:most consequential|most important|first) change is to /i, "");
+      if (direct) change = change.charAt(0).toUpperCase() + change.slice(1);
+    }
+    var why = (page.rationale || "").trim();
+    if (change && !why) why = firstSentences(paragraphs[0], 2);
+    if (why === change) why = "";
+    return { change: change, lead: change || firstSentences(paragraphs[0], 2), why: why };
+  }
+
+  function firstSentences(text, count) {
+    var end = /[.!?]\s+(?=[A-Z0-9'"“])/g;
+    var match;
+    while ((match = end.exec(text))) {
+      if (--count === 0) return text.slice(0, match.index + 1).trim();
+    }
+    return text.trim();
+  }
+
   function renderCritique(app, bundle) {
     document.body.dataset.kind = "critique";
     var page = bundle.critique;
     var head = makeHeader(bundle, false);
+    if (page.subject) {
+      var subject = page.subject.replace(/\.(?:md|txt|markdown)$/i, "").replace(/[-_]+/g, " ");
+      head.header.querySelector("h1").textContent = subject.charAt(0).toUpperCase() + subject.slice(1) + " · Critique";
+    }
     app.appendChild(head.header);
     var board = el("main", { className: "board" });
-    var warning = renderRemainingFailures(bundle);
-    if (warning) board.appendChild(warning);
-    board.appendChild(el("section", null, [
-      el("h2", { text: "Overall assessment" }),
-      el("p", { className: "decision", text: page.assessment })
-    ]));
+    var full = page.length === "full";
+    var sections = page.sections.concat(page.history);
+    function find(title) { return sections.find(function (s) { return s.title === title; }); }
+    var issues = [];
+    page.sections.forEach(function (s) {
+      s.items.forEach(function (item) { if (item.issue) issues.push(item); });
+    });
+    var questions = find("Open questions");
+    var steps = find("Next steps");
+    var findings = find("Findings and responses");
+    var support = find("Support and dissent");
+    var reviewers = (bundle.participants || []).length;
+    var fails = bundle.remainingFailures || [];
+    var change = issues.flatMap(function (i) { return i.issue.actions; })[0];
+    var opening = critiqueOpening(page, change && change.change);
+    var long = issues.length > 3;
 
-    // Evidence may be a literal code excerpt. Always create text nodes.
-    function items(section) {
+    function prose(text) {
+      return el("div", { className: "review-body" }, renderBodyBlocks(text));
+    }
+    function fold(label, contents, extra, open, hint) {
+      return el("details", { className: "review-fold " + (extra || ""), open: open }, [
+        el("summary", null, [label, hint ? el("small", { text: hint }) : null]), contents
+      ]);
+    }
+    function count(n, noun) { return n + " " + noun + (n === 1 ? "" : "s"); }
+    function jump(id) {
+      var node = document.getElementById(id);
+      if (!node || !board.contains(node)) return;
+      if (node.tagName === "DETAILS") node.open = true;
+      node.focus({ preventScroll: true });
+      node.scrollIntoView({ block: "start" });
+    }
+    // A share link already uses the fragment for the gist. Preserve it and
+    // avoid the global hashchange handler, which would discard open details.
+    function link(label, id, cls) {
+      var params = new URLSearchParams(location.hash.slice(1));
+      params.set("jump", id);
+      return el("a", { className: cls, text: label, href: "#" + params.toString(), onClick: function (event) {
+        if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+        event.preventDefault();
+        writeHash({ jump: id });
+        jump(id);
+      } });
+    }
+    function headline(item) { return item.issue.headline.trim() || firstSentences(item.text, 1); }
+    function items(section, literal) {
       return el(section.numbered ? "ol" : "ul", { className: "review-items" }, section.items.map(function (item) {
-        return el("li", null, [el("p", { text: item.text })].concat((item.notes || []).map(function (note) {
-          return el("p", { className: "explanation", text: note });
+        var text = item.text;
+        if (section.title === "What works") text = text.replace(/\s+\([A-Z]\d+(?:,\s*[A-Z]\d+)*\)\.?$/, "");
+        var content = literal ? el("p", { text: text }) : prose(text);
+        return el("li", null, [content].concat((item.notes || []).map(function (note) {
+          return el("p", { className: "explanation" }, literal ? note : renderInline(note));
         })));
       }));
     }
-    page.sections.forEach(function (section) {
-      board.appendChild(el("section", null, [
-        el("h2", { text: section.title }), items(section)
+    function checkSummary() {
+      var groups = new Map();
+      fails.forEach(function (f) {
+        var category = /^(Evidence|Priority|Clarity|Completeness|Actionability|Consistency):\s+/i.exec(f);
+        var name = category ? category[1] : "Other checks";
+        if (!groups.has(name)) groups.set(name, []);
+        groups.get(name).push(category ? f.slice(category[0].length) : f);
+      });
+      var details = el("div");
+      groups.forEach(function (messages, name) {
+        details.appendChild(el("h3", { text: name }));
+        details.appendChild(el("ol", null, messages.map(function (m) { return el("li", { text: m }); })));
+      });
+      return fold(count(fails.length, "unresolved report check"), details, "review-checks", full,
+        Array.from(groups.keys()).join(" · "));
+    }
+
+    var lead = el("section", { id: "decision", tabindex: "-1" }, [
+      el("h2", { text: opening.change ? "What to change first" : "Overall assessment" }),
+      el("p", { className: "decision" }, renderInline(opening.lead)),
+      opening.why ? el("p", { className: "detail" }, renderInline(opening.why)) : null
+    ]);
+    if (page.assessment.trim() !== opening.lead && page.assessment.trim() !== opening.why) {
+      lead.appendChild(fold("Full assessment", prose(page.assessment), "", full));
+    }
+    if (fails.length) lead.appendChild(checkSummary());
+    var summary = el("nav", { className: "review-summary", "aria-label": "Critique overview" }, [
+      issues.length ? link((long ? "Browse " : "") + count(issues.length, "issue"), long ? "issue-index" : "issue-1") : null,
+      questions ? link(count(questions.items.length, "open question"), "review-questions") : null,
+      steps && page.sections.includes(steps) ? link("Next steps", "review-steps") : null,
+      reviewers && find("Review scope and participants") ? link(count(reviewers, "reviewer"), "review-scope") : null
+    ]);
+    if (summary.childNodes.length) lead.appendChild(summary);
+    if (long) {
+      var index = fold("Issue index", el("ol", null, issues.map(function (item, i) {
+        return el("li", null, link(headline(item), "issue-" + (i + 1)));
+      })), "review-index");
+      index.id = "issue-index";
+      index.tabIndex = -1;
+      index.addEventListener("toggle", function () {
+        if (!index.open && parseHash().jump === index.id) {
+          writeHash({ jump: null });
+          summary.querySelector("a").focus();
+        }
+      });
+      lead.appendChild(index);
+    }
+    board.appendChild(lead);
+
+    function field(label, text, cls) {
+      return el("div", { className: "issue-field " + (cls || "") }, [
+        el("h4", { text: label }), prose(text)
+      ]);
+    }
+    function evidence(item) {
+      var issue = item.issue;
+      var trail = el("div");
+      if (issue.evidence) trail.appendChild(el("p", { className: "issue-evidence", text: issue.evidence }));
+      if (support) {
+        var record = support.items.find(function (s) { return s.reference === issue.id; });
+        if (record) trail.appendChild(items({items: [record]}, true));
+      }
+      if (findings) {
+        var sources = findings.items.filter(function (f) {
+          return issue.findings.includes(f.reference);
+        });
+        if (sources.length) trail.appendChild(fold(count(sources.length, "finding") + " and reviewer responses",
+          items({items: sources}, true)));
+      }
+      return fold("Evidence and review history", trail, "issue-trail", full);
+    }
+    function issueRow(item, i) {
+      var issue = item.issue;
+      var title = headline(item);
+      var point = item.text === title ? "" : item.text;
+      var meta = [issue.confidence + " confidence", "supported by " + issue.support + " of " + reviewers + " reviewers"];
+      if (issue.disputed) meta.push(issue.disputed + " disputed it");
+      if (issue.earlier) meta.push(issue.earlier + " reviewed an earlier version");
+      if (issue.refinements) meta.push(issue.refinements + " suggested refinements");
+      var row = el("section", { className: "review-issue", id: "issue-" + (i + 1), tabindex: "-1" }, [
+        el("h2", null, [
+          el("span", { className: "issue-number", text: "Issue " + String(i + 1).padStart(2, "0") }),
+          el("span", { className: "priority " + (["critical", "high"].includes(issue.severity) ? issue.severity : ""), text: issue.severity + " impact" })
+        ]),
+        el("h3", { className: "issue-title" }, renderInline(title)),
+        el("p", { className: "issue-meta", text: meta.join(" · ") }),
+        issue.headline && point ? prose(point) : null
+      ]);
+      issue.actions.forEach(function (action, index) {
+        var change = action.change.trim();
+        var start = firstSentences(change, 2);
+        var split = change.length > 320 && change.startsWith(start) && change.length - start.length > 100;
+        var fix = field("What to change", split ? start : change, "issue-change");
+        if (split) fix.appendChild(fold("Implementation details", prose(change.slice(start.length)), "", full));
+        row.appendChild(fix);
+        if (index === 0 && issue.impact) row.appendChild(field("Why it matters", issue.impact));
+        if (action.verify) row.appendChild(field("How to verify", action.verify, "issue-verify"));
+      });
+      if (!issue.actions.length && issue.impact) row.appendChild(field("Why it matters", issue.impact));
+      if (issue.dissent) row.appendChild(field(issue.disputed ? "Disagreement" : "Caveat", issue.dissent, "issue-caveat"));
+      row.appendChild(evidence(item));
+      if (long) row.appendChild(link("Back to issues", "issue-index", "review-back"));
+      board.appendChild(row);
+    }
+    function standard(section) {
+      var id = section === questions ? "review-questions" : section === steps ? "review-steps" : null;
+      board.appendChild(el("section", { id: id, tabindex: id ? "-1" : null }, [
+        el("h2", { text: section.title }), items(section, section.title === "Key takeaways")
       ]));
+    }
+    // Keep scope limitations beside the overview and preserve older bundles
+    // that carry only the plain sections.
+    var limits = find("Review limits");
+    if (limits) standard(limits);
+    issues.forEach(issueRow);
+    page.sections.forEach(function (s) {
+      if (s === limits || s.items.some(function (item) { return item.issue; })) return;
+      if (s.title === "What works" && s.items.length > 2 && issues.length) {
+        board.appendChild(el("section", null, [
+          el("h2", { text: s.title }), fold(count(s.items.length, "strength") + " to preserve", items(s), "", full)
+        ]));
+      } else standard(s);
     });
-    var history = el("section", { className: "review-history" }, [el("h2", { text: "Review details" })]);
+    var history = el("section", { className: "review-history", id: "review-history", tabindex: "-1" },
+      [el("h2", { text: "Review details" })]);
     page.history.forEach(function (section) {
-      history.appendChild(el("details", { className: "panel-notes", open: page.length === "full" }, [
+      history.appendChild(el("details", { className: "panel-notes", id: section.title === "Review scope and participants" ? "review-scope" : null, open: full }, [
         el("summary", null, [el("span", { text: section.title }), safeSvgNode(CHEVRON_SVG)]),
-        items(section)
+        items(section, true)
       ]));
     });
-    board.appendChild(history);
+    if (page.history.length) board.appendChild(history);
     app.appendChild(board);
     head.dialogs.forEach(function (d) { app.appendChild(d); });
+    var target = parseHash().jump;
+    if (target) jump(target);
   }
 
   // ---------- Files Renderer ----------

@@ -1,7 +1,7 @@
 {
   "name": "cadre",
   "description": "Ask the other AI agents on your machine to debate a decision, critique a proposal, product or code change, or collaborate on a document, mock, set of files or epic. Requires the cadre binary (see README).",
-  "version": "0.9.0",
+  "version": "0.9.1",
   "author": {
     "name": "angusbezzina",
     "url": "https://github.com/angusbezzina"
