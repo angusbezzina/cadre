@@ -4,12 +4,12 @@
     "name": "angusbezzina",
     "url": "https://github.com/angusbezzina"
   },
-  "description": "cadre: convene the AI agents on your machine to debate or collaborate.",
+  "description": "Convene the AI agents on your machine to debate, collaborate or critique.",
   "plugins": [
     {
       "name": "cadre",
       "source": "./",
-      "description": "Debate a question with the other agents on your machine and get a decision with its arguments and counterarguments."
+      "description": "Get a decision, a finished artifact or a prioritised review with evidence and practical next steps."
     }
   ]
 }

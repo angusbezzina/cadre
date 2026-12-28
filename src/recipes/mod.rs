@@ -509,7 +509,7 @@ fn rerun_data(opts: &EmitOpts) -> Option<serde_json::Value> {
             "lead": i.lead,
             "grounded": i.grounded,
         })),
-        crate::store::RunInputs::Debate(_) => None,
+        crate::store::RunInputs::Debate(_) | crate::store::RunInputs::Critique(_) => None,
     }
 }
 
@@ -807,7 +807,7 @@ pub fn for_run(dir: &Path, name: &str) -> Option<&'static dyn Recipe> {
         serde_json::from_str(&std::fs::read_to_string(dir.join("run.json")).ok()?).ok()?;
     match serde_json::from_value(run["inputs"].clone()).ok()? {
         crate::store::RunInputs::Collab(i) => for_inputs(&i),
-        crate::store::RunInputs::Debate(_) => None,
+        crate::store::RunInputs::Debate(_) | crate::store::RunInputs::Critique(_) => None,
     }
 }
 

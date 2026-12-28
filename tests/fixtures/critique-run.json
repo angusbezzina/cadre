@@ -1,0 +1,47 @@
+{
+  "schemaVersion": 9,
+  "id": "20261228-120000-0001",
+  "created": "2026-12-28T12:00:00.000Z",
+  "cadre": "0.9.0",
+  "inputs": {
+    "kind": "critique",
+    "brief": "Assess onboarding",
+    "sources": [
+      {
+        "id": "S1",
+        "name": "onboarding.md",
+        "context": false,
+        "truncated": false,
+        "text": "Show an example workspace. Require all twelve fields, including team settings, before the first project."
+      }
+    ],
+    "source_paths": [
+      "/example/onboarding.md"
+    ],
+    "source_run": null,
+    "requested_type": "auto",
+    "review_type": "product",
+    "criteria": [
+      "value",
+      "differentiation",
+      "usability",
+      "adoption",
+      "viability"
+    ],
+    "coverage": [],
+    "agents": [
+      "north",
+      "west",
+      "east"
+    ],
+    "roster_source": "configured roster",
+    "lead": "north",
+    "rounds": 1,
+    "grounded": false,
+    "cwd": "/example",
+    "timeout_secs": 600,
+    "format": "html",
+    "length": "page",
+    "out": null
+  }
+}

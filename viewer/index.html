@@ -218,6 +218,8 @@ ol, ul { padding: 0; list-style: none; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Container widths per run kind */
+body[data-kind="critique"] .strip,
+body[data-kind="critique"] .board,
 body[data-kind="debate"] .strip,
 body[data-kind="debate"] .board { max-width: calc(var(--sheet-width) + 10rem + 2 * var(--edge)); margin-inline: auto; padding-inline: var(--edge); }
 
@@ -984,6 +986,27 @@ table.scores { width: 100%; border-collapse: collapse; font: var(--size-small)/1
 .process ul.process-list .line { display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem; }
 .process ul.process-list .why { color: var(--ink-soft); }
 .process code.file { font: 0.85em/1.4 var(--font-mono, ui-monospace, monospace); }
+/* Critique uses the same reading order as Markdown. Keep the audit trail
+   quieter than the recommendations, even when it is expanded for print. */
+.review-items { display: grid; gap: 1rem; }
+ol.review-items { list-style: decimal; padding-left: 1.4rem; gap: 0.45rem; }
+ol.review-items li::marker { font: 700 var(--size-line)/1 var(--font-display); }
+.review-items .explanation { margin-top: 0.35rem; font: var(--size-line)/1.5 var(--font-ui); color: var(--ink-soft); }
+.review-history { margin-top: 2rem; }
+.review-history > details { max-width: none; margin: 0.65rem 0 0; }
+.review-history .review-items > li + li { border-top: 1px solid var(--rule); padding-top: 0.7rem; }
+.review-history .explanation { font-size: var(--size-small); }
+.review-history summary svg { width: 1rem; height: 1rem; }
+.review-history details[open] summary svg { transform: rotate(180deg); }
+body[data-kind="critique"] :is(.board, #verdict-view) > section:first-child { margin-top: 0; }
+body[data-kind="critique"] .share { margin-left: auto; }
+body[data-kind="critique"] .share-menu,
+body[data-kind="critique"] .share-status { left: auto; right: 0; max-width: calc(100vw - 2 * var(--edge) - 1rem); transform-origin: top right; }
+body[data-kind="critique"] .agents li { min-width: 0; max-width: 100%; }
+body[data-kind="critique"] .agent-chip { overflow-wrap: anywhere; }
+body[data-kind="critique"] .dlg-seg input:focus-visible + span { outline: 2px solid var(--focus); }
+body[data-kind="critique"] .board > .checks-warning { padding: 1rem; }
+
 /* Files */
 .file-set { max-width: var(--measure); margin: 0 auto; display: grid; gap: 1.25rem; }
 .file-set .file-summary { font: var(--size-body)/1.6 var(--font-ui); color: var(--ink); }
@@ -1903,14 +1926,14 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
       addItem("pdf-summary", PRINT_ICON, "Save as PDF", "One screen per page");
     } else {
       addItem("pdf-summary", PRINT_ICON, "Save as PDF (Summary)", "Matches currently open sections");
-      addItem("pdf-full", PRINT_ICON, "Save as PDF (Full)", "Expands every turn and claim");
+      addItem("pdf-full", PRINT_ICON, "Save as PDF (Full)", bundle.kind === "critique" ? "Includes every finding and challenge" : "Expands every turn and claim");
     }
-    if (navigator.share && (!navigator.canShare || navigator.canShare({ text: "x" }))) {
+    if (bundle.kind !== "critique" && navigator.share && (!navigator.canShare || navigator.canShare({ text: "x" }))) {
       addItem("native", SHARE_ICON, "Share…", "Send via an app on this device");
     }
 
     var linkUrl = shareLinkTarget(bundle);
-    var hasLocalShare = state.isInline && bundle.run && !bundle.shareUrl;
+    var hasLocalShare = state.isInline && bundle.run && !bundle.shareUrl && (bundle.kind !== "critique" || !!state.local);
     if (linkUrl || hasLocalShare) {
       menu.appendChild(el("li", { role: "separator", className: "sm-rule" }));
     }
@@ -1964,6 +1987,7 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
             el("h2", { id: "share-link-title", text: "Get an interactive link" }),
             el("p", { className: "dlg-sub", text: "A saved page can't upload itself. Run this in a terminal to upload and print an interactive viewer link (add --dry-run to preview first)." })
           ]),
+          bundle.kind === "critique" ? el("p", { className: "dlg-note", text: "The review history may include sensitive excerpts. Preview both files before sharing." }) : null,
           el("pre", { className: "dlg-cmd" }, cmdCode),
           el("p", { className: "dlg-note" }, [
             "By default this uploads Markdown and ",
@@ -2033,13 +2057,15 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
   function makeRerunControl(local) {
     if (!local || !local.run) return null;
     var isDebate = local.kind === "debate";
+    var isCritique = local.kind === "critique";
+    var title = isDebate ? "Run this debate again" : isCritique ? "Run this critique again" : "Run this again";
     var btn = el("button", {
       type: "button",
       className: "rerun",
       "aria-haspopup": "dialog",
       "aria-controls": "rerun",
-      "aria-label": isDebate ? "Run this debate again" : "Run this again",
-      title: isDebate ? "Run this debate again" : "Run this again",
+      "aria-label": title,
+      title: title,
       dataset: { local: "" }
     }, safeSvgNode(RERUN_SVG));
 
@@ -2056,8 +2082,10 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
 
     var roundsInput = null, judgeSelect = null, leadSelect = null, lengthGroup = null;
     var extraNodes = [];
+    if (isDebate || isCritique) {
+      roundsInput = el("input", { type: "number", min: "0", max: isCritique ? "3" : "6", value: String(local.rounds != null ? local.rounds : 1) });
+    }
     if (isDebate) {
-      roundsInput = el("input", { type: "number", min: "0", max: "6", value: String(local.rounds != null ? local.rounds : 1) });
       judgeSelect = el("select", {});
       var judges = ["panel"].concat(local.agents || []);
       if (local.judge && judges.indexOf(local.judge) < 0) judges.push(local.judge);
@@ -2069,6 +2097,14 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
         el("label", { className: "dlg-field" }, [el("span", { text: "Rounds" }), roundsInput]),
         el("label", { className: "dlg-field" }, [el("span", { text: "Judge" }), judgeSelect])
       ]));
+    } else {
+      leadSelect = el("select", {});
+      extraNodes.push(el("label", { className: "dlg-field" }, [el("span", { text: "Lead" }), leadSelect]));
+      if (isCritique) {
+        extraNodes.push(el("label", { className: "dlg-field" }, [el("span", { text: "Challenge rounds (0–3)" }), roundsInput]));
+      }
+    }
+    if (isDebate || isCritique) {
       lengthGroup = el("div", { className: "dlg-seg" }, ["short", "page", "full"].map(function (lv) {
         return el("label", null, [
           el("input", { type: "radio", name: "rr-length", value: lv, checked: (local.length || "page") === lv }),
@@ -2076,15 +2112,12 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
         ]);
       }));
       extraNodes.push(el("fieldset", null, [el("legend", { text: "Length" }), lengthGroup]));
-    } else {
-      leadSelect = el("select", {});
-      extraNodes.push(el("label", { className: "dlg-field" }, [el("span", { text: "Lead" }), leadSelect]));
     }
 
     var dlg = el("dialog", { className: "cadre-dialog", id: "rerun", "aria-labelledby": "rerun-title", dataset: { local: "" } }, [
       el("form", { method: "dialog", className: "dlg-form" }, [
         el("header", null, [
-          el("h2", { id: "rerun-title", text: isDebate ? "Run this debate again" : "Run this again" }),
+          el("h2", { id: "rerun-title", text: title }),
           el("p", { className: "dlg-sub" }, ["Same inputs and context as run ", el("code", { text: local.run }), ". Change what you like."])
         ]),
         el("fieldset", null, [el("legend", { text: "Agents" }), agentsBox, moreInput])
@@ -2107,13 +2140,14 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
       var a = chosenAgents();
       var cmd = ["cadre", "rerun", local.run];
       if (a.join(",") !== (local.agents || []).join(",")) cmd.push("--agents", shellQuote(a.join(",")));
-      if (isDebate) {
+      if (isDebate || isCritique) {
         var r = roundsInput.value;
         if (r !== "" && Number(r) !== local.rounds) cmd.push("--rounds", String(Number(r)));
-        if (judgeSelect.value !== local.judge) cmd.push("--judge", shellQuote(judgeSelect.value));
+        if (isDebate && judgeSelect.value !== local.judge) cmd.push("--judge", shellQuote(judgeSelect.value));
         var selLen = lengthGroup.querySelector('input[name="rr-length"]:checked');
         if (selLen && selLen.value !== local.length) cmd.push("--length", selLen.value);
-      } else {
+      }
+      if (leadSelect) {
         var curLead = leadSelect.value || local.lead;
         clearNode(leadSelect);
         a.forEach(function (x) { leadSelect.appendChild(el("option", { value: x, text: x })); });
@@ -2121,9 +2155,10 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
         if (leadSelect.value && leadSelect.value !== local.lead) cmd.push("--lead", shellQuote(leadSelect.value));
       }
       if (groundedInput.checked !== !!local.grounded) cmd.push(groundedInput.checked ? "--grounded" : "--ungrounded");
-      var ok = a.length >= 2;
+      var invalidRounds = isCritique && (roundsInput.value === "" || !roundsInput.validity.valid);
+      var ok = a.length >= 2 && !invalidRounds;
       copyBtn.disabled = !ok;
-      note.textContent = ok ? "This page can't start agents itself: copy the command and run it in a terminal." : "Pick at least two agents.";
+      note.textContent = invalidRounds ? "Choose 0 to 3 challenge rounds." : ok ? "Copy the command and run it in a terminal." : "Pick at least two agents.";
       note.classList.toggle("warn", !ok);
       cmdCode.textContent = cmd.join(" ");
     }
@@ -2174,7 +2209,7 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
         ]);
       }
       var kids = [iconNode, el("span", { className: "name", text: p.displayName })];
-      if (bundle.kind === "debate") {
+      if (bundle.kind === "debate" || bundle.kind === "critique") {
         kids.push(el("span", { className: "letter", text: p.label }));
       }
       if (p.model && p.displayName.slice(-p.model.length) !== p.model) {
@@ -3286,6 +3321,46 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
     return details;
   }
 
+  // ---------- Critique Renderer ----------
+
+  function renderCritique(app, bundle) {
+    document.body.dataset.kind = "critique";
+    var page = bundle.critique;
+    var head = makeHeader(bundle, false);
+    app.appendChild(head.header);
+    var board = el("main", { className: "board" });
+    var warning = renderRemainingFailures(bundle);
+    if (warning) board.appendChild(warning);
+    board.appendChild(el("section", null, [
+      el("h2", { text: "Overall assessment" }),
+      el("p", { className: "decision", text: page.assessment })
+    ]));
+
+    // Evidence may be a literal code excerpt. Always create text nodes.
+    function items(section) {
+      return el(section.numbered ? "ol" : "ul", { className: "review-items" }, section.items.map(function (item) {
+        return el("li", null, [el("p", { text: item.text })].concat((item.notes || []).map(function (note) {
+          return el("p", { className: "explanation", text: note });
+        })));
+      }));
+    }
+    page.sections.forEach(function (section) {
+      board.appendChild(el("section", null, [
+        el("h2", { text: section.title }), items(section)
+      ]));
+    });
+    var history = el("section", { className: "review-history" }, [el("h2", { text: "Review details" })]);
+    page.history.forEach(function (section) {
+      history.appendChild(el("details", { className: "panel-notes", open: page.length === "full" }, [
+        el("summary", null, [el("span", { text: section.title }), safeSvgNode(CHEVRON_SVG)]),
+        items(section)
+      ]));
+    });
+    board.appendChild(history);
+    app.appendChild(board);
+    head.dialogs.forEach(function (d) { app.appendChild(d); });
+  }
+
   // ---------- Files Renderer ----------
 
   function renderFiles(app, bundle) {
@@ -3614,6 +3689,8 @@ iframe.mock-frame { display: block; width: 100%; height: 100%; border: 0; backgr
       renderDebate(app, bundle);
     } else if ((bundle.kind === "onepager" || bundle.kind === "doc") && bundle.onepager) {
       renderOnePager(app, bundle);
+    } else if (bundle.kind === "critique" && bundle.critique) {
+      renderCritique(app, bundle);
     } else if (bundle.kind === "files" && bundle.files) {
       renderFiles(app, bundle);
     } else if (bundle.kind === "mock" && bundle.mock) {

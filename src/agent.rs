@@ -150,6 +150,8 @@ pub struct AgentSpec {
     pub system_args: Vec<String>,
     #[serde(default)]
     pub grounded_args: Vec<String>,
+    /// Set false for CLI adapters that have no read-only file tools.
+    pub supports_grounding: Option<bool>,
     #[serde(default)]
     pub ungrounded_args: Vec<String>,
     #[serde(default)]

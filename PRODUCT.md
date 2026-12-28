@@ -1,6 +1,6 @@
 # Product
 
-cadre: a light command-line tool that convenes the AI agents already on a machine (Claude Code, Codex, Antigravity, opencode, Ollama, any command that reads a prompt and prints an answer) to debate a question or collaborate on an artifact.
+cadre: a light command-line tool that convenes the AI agents already on a machine (Claude Code, Codex, Antigravity, opencode, Ollama, any command that reads a prompt and prints an answer) to debate a question, collaborate on an artifact or critique existing work.
 
 ## Platform
 
@@ -25,7 +25,7 @@ Turn several independent models' work into one artifact a person can act on: a o
 
 ## Positioning
 
-Not a chat transcript and not a report generator. The value is that several models argued and the page shows where they agreed, where they did not, and why one view won.
+The page shows what the panel recommends, what evidence mattered and where reviewers still disagree. A critique explains which changes matter most and how to verify them.
 
 ## Operating Context
 
@@ -33,6 +33,7 @@ Read on a laptop or phone, often forwarded. Light or dark per the reader's syste
 
 ## Capabilities and Constraints
 
+- A critique leads with the assessment, strengths, prioritised takeaways, recommended changes, open questions and next steps. Keep coverage gaps and unresolved checks visible. Offer evidence, rebuttals and dispositions on demand.
 - One-pager: title, question, topline answer, rationale whose every point cites the agents' discussion, differing opinions with why they were overruled, next step.
 - Mocks: cadre owns the frame (browser, desktop window, phone), screen tabs, tokens and a small component kit; agents write screens as fragments using that kit.
 - All styling flows from a short block of CSS tokens so a team can rebrand by editing a few lines.

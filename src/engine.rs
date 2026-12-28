@@ -43,6 +43,25 @@ pub fn labels(n: usize) -> Vec<String> {
         .collect()
 }
 
+/// A later phase will depend on the exact panel that answered this one.
+/// Keep tolerated absences on replay, while failed quorum and interrupted
+/// turns remain retryable. Call only once the phase has been accepted.
+pub fn cache_dropouts(ctx: &Ctx, tag: &str, parts: &[Participant]) {
+    for p in parts {
+        if let Some(mut rec) = ctx.store.load_turn(tag, &p.label) {
+            if rec.status == "failed"
+                && rec
+                    .error
+                    .as_ref()
+                    .is_some_and(|e| e.class != ErrorClass::Cancelled)
+            {
+                rec.status = "absent".into();
+                ctx.store.save_turn(tag, &rec);
+            }
+        }
+    }
+}
+
 // The strict and relaxed validators travel together; a struct for them would
 // only move the count.
 #[allow(clippy::too_many_arguments)]
@@ -57,7 +76,11 @@ pub fn turn<T>(
     relaxed: Option<Validate<T>>,
 ) -> TurnOut<T> {
     let agent_id = p.agent.id();
-    if let Some(rec) = ctx.store.load_turn(tag, &p.label) {
+    if let Some(rec) = ctx
+        .store
+        .load_turn(tag, &p.label)
+        .filter(|r| r.agent == agent_id)
+    {
         let replay = match rec.status.as_str() {
             "ok" => rec
                 .value
@@ -65,9 +88,20 @@ pub fn turn<T>(
                 .and_then(|v| validate(v).ok().or_else(|| relaxed.and_then(|f| f(v).ok())))
                 .map(TurnResult::Ok),
             "degraded" => rec.raw.clone().map(TurnResult::Degraded),
+            "absent" => rec.error.map(TurnResult::Failed),
             _ => None,
         };
         if let Some(result) = replay {
+            if let TurnResult::Failed(e) = &result {
+                ctx.store.emit(json!({
+                    "type": "turn_failed", "phase": tag, "agent": agent_id, "label": p.label,
+                    "class": e.class, "message": e.message, "cached": true,
+                }));
+                return TurnOut {
+                    result,
+                    model: rec.model,
+                };
+            }
             ctx.store.emit(json!({
                 "type": "turn_finished", "phase": tag, "agent": agent_id, "label": p.label,
                 "duration_ms": rec.duration_ms, "cached": true,
@@ -267,36 +301,9 @@ pub fn fan_out_text(
     system: &str,
     prompt_for: &(dyn Fn(&Participant) -> String + Sync),
 ) -> Result<Vec<TurnOut<String>>> {
-    let ids: Vec<String> = parts.iter().map(|p| p.agent.id()).collect();
-    ctx.store
-        .emit(json!({"type": "phase_started", "phase": tag, "agents": ids}));
-    let outs: Vec<TurnOut<String>> = std::thread::scope(|s| {
-        let handles: Vec<_> = parts
-            .iter()
-            .map(|p| {
-                s.spawn(move || {
-                    let prompt = prompt_for(p);
-                    text_turn(ctx, tag, p, system, &prompt)
-                })
-            })
-            .collect();
-        handles
-            .into_iter()
-            .map(|h| {
-                h.join().unwrap_or_else(|_| TurnOut {
-                    result: TurnResult::Failed(AgentError::new(
-                        ErrorClass::Failed,
-                        "turn panicked",
-                    )),
-                    model: None,
-                })
-            })
-            .collect()
-    });
-    ctx.store
-        .emit(json!({"type": "phase_finished", "phase": tag}));
-    check_cancel(ctx)?;
-    Ok(outs)
+    fan_out_with(ctx, tag, parts, &|p| {
+        text_turn(ctx, tag, p, system, &prompt_for(p))
+    })
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -310,19 +317,33 @@ pub fn fan_out<T: Send>(
     validate: Validate<T>,
     relaxed: Option<Validate<T>>,
 ) -> Result<Vec<TurnOut<T>>> {
+    fan_out_with(ctx, tag, parts, &|p| {
+        turn(
+            ctx,
+            tag,
+            p,
+            system,
+            &prompt_for(p),
+            schema,
+            validate,
+            relaxed,
+        )
+    })
+}
+
+/// Run a phase in parallel, retaining roster order. Some phases need a
+/// different validator for each participant (e.g. excluding their own IDs).
+pub fn fan_out_with<T: Send>(
+    ctx: &Ctx,
+    tag: &str,
+    parts: &[Participant],
+    ask: &(dyn Fn(&Participant) -> TurnOut<T> + Sync),
+) -> Result<Vec<TurnOut<T>>> {
     let ids: Vec<String> = parts.iter().map(|p| p.agent.id()).collect();
     ctx.store
         .emit(json!({"type": "phase_started", "phase": tag, "agents": ids}));
     let outs: Vec<TurnOut<T>> = std::thread::scope(|s| {
-        let handles: Vec<_> = parts
-            .iter()
-            .map(|p| {
-                s.spawn(move || {
-                    let prompt = prompt_for(p);
-                    turn(ctx, tag, p, system, &prompt, schema, validate, relaxed)
-                })
-            })
-            .collect();
+        let handles: Vec<_> = parts.iter().map(|p| s.spawn(move || ask(p))).collect();
         handles
             .into_iter()
             .map(|h| {

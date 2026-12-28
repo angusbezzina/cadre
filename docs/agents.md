@@ -23,6 +23,7 @@ Optional keys:
 | `model_args` | Added when a model is named (`my-agent:<model>`), e.g. `["--model", "{model}"]`. |
 | `schema_args` | The agent's native structured-output flag, e.g. `["--json-schema", "{schema}"]`. |
 | `system_args` | A system-prompt flag; without one, the system text is prepended to the prompt. |
+| `supports_grounding` | Set to `false` when a CLI cannot read project files in read-only mode. Critique reports the coverage gap. |
 | `ungrounded_args` / `grounded_args` | Turns tools off for a normal run, or on read-only for `--grounded`. |
 | `output` | `format = "text"` (default), `"json"` (with `value`, `text`, `error`, `model` and `usage` as JSON pointers), `"ndjson"` (events whose `type` is `event_type` give `text`, and may give `value`, `usage` and a truthy `error` with its reason at `error_text`; an `error_event_type` event fails the turn; `type_key` matches another field than `type`), or `"file"` (reads `{output_file}`). |
 | `files` | Files written for each call into a fresh folder that `{files}` names, and removed after: `[agents.x.files] "agent.md" = "---\ntools: []\n---\n{system}\n"`. For CLIs that take their system prompt or tool settings only from a file. A template that uses `{system}` counts as a system-prompt flag. |

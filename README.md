@@ -2,11 +2,11 @@
 
 <h1 align="center">Cadre</h1>
 
-<p align="center">Turn the AI agents on your machine into a <b>brains trust</b>.<br>Convene them to <b>debate</b> a decision or <b>collaborate</b> on an artifact.</p>
+<p align="center">Turn the AI agents on your machine into a <b>brains trust</b>.<br>Convene them to <b>debate</b> a decision, <b>collaborate</b> on an artifact or <b>critique</b> existing work.</p>
 
 Asking one model gives you one confident answer with its own blind spots. Pasting between chat tabs gives you groupthink or a wall of transcript.
 
-Cadre runs independent models through **blind openings**, **anonymised rebuttals**, and a **scored verdict**, returning the decision first, which models backed each argument, and which counterarguments remain open.
+Cadre asks each model to work independently before the panel sees anyone else's answer. Choose `debate` for a decision, `collab` for a new or revised artifact, or `critique` for a prioritised review of something you already have.
 
 - **Structured reasoning, not groupthink** — models answer in isolation before critiquing anonymised positions, showing who held, revised, or conceded.
 - **Uses what you already have** — no daemon, database, or separate account; Cadre invokes your signed-in agent CLIs alongside local model servers and hosted APIs.
@@ -52,6 +52,10 @@ With no roster configured, Cadre automatically picks your installed `claude`, `c
 ```sh
 # Argue a trade-off and score the reasoning
 cadre debate "Monolith or microservices for a three-person startup?"
+
+# Review an existing proposal or a diff without changing it
+cadre critique "Which assumptions need testing?" --type proposal --from proposal.md
+git diff main | cadre critique "Check for regressions" --type code --from -
 
 # Write any document together (a doc is the default recipe)
 cadre collab "Release notes for v2 from this changelog" --context CHANGELOG.md --out .
@@ -184,6 +188,28 @@ A run takes a few minutes, so Cadre is best suited to decisions with real trade-
 
 Replies enforce word limits to stay concise. Re-render any finished run with `cadre show last --length full` to inspect conceded points, score reasons, and full turns without making new model calls. See [docs/reference.md](docs/reference.md) for all flags (`--agents`, `--judge`, `--rounds`, `--length`, `--grounded`, `--context`).
 
+### Critique
+
+Give the panel an idea, a product description, code, or the result of a finished collaboration or debate. Everyone receives the same material. Check the roster before sending files or allowing directory access.
+
+```sh
+cadre critique "Let visitors try a sample workspace before signing up."
+cadre critique "Where might users drop out?" --type product --from flow.md --context research.md
+cadre critique "Review the collaboration engine" --grounded
+cadre collab onepager "Plan a pilot for self-service onboarding"
+cadre critique --run last
+```
+
+Each reviewer works independently. Peers then challenge individual findings anonymously, and authors can defend, revise or withdraw them. The lead combines related findings and weighs the evidence. A single well-supported concern can come first. Other reviewers check the finished report for gaps, contradictions and practical next steps. Even `--rounds 0` keeps that final check.
+
+For example, suppose three reviewers mention a long signup form, twelve required fields and premature team setup. A consolidated review might read like this.
+
+> **Let people create a project before configuring their team.** Keep the example workspace because it shows what they can build. Asking for all twelve fields up front risks losing people before they try the product.
+>
+> Defer team settings until the first invitation. Before changing the form, confirm which fields project creation actually requires. Then test a shorter form with a small group and compare the share of people who create a project on day one.
+
+Cadre writes `critique.html` by default. Use `cadre show last --length full --format md` to inspect the evidence, dissent, withdrawals and checks in `critique.md` without calling the agents again. A valid review can identify critical problems and exit successfully. Exit `7` means the **report itself** still has unresolved checks. See the [critique reference](docs/reference.md#critique) for inputs, review criteria and JSON fields.
+
 ### Collaborate
 
 Collaboration runs a pipeline shaped by research on multi-agent writing:
@@ -266,7 +292,7 @@ Ollama Cloud works either via local Ollama after `ollama signin` (`ollama:<model
 - **Managing runs** — runs are saved under `~/.local/state/cadre/runs/<id>/`. Use `cadre runs`, `cadre show <run>`, `cadre resume <run>`, and `cadre rerun <run>` (`last` works in place of an ID).
 - **Sharing results** — every HTML report includes an offline Share menu (copy Markdown, download clean HTML, save Summary/Full PDF). Run `cadre share` to publish a secret GitHub gist and get a live interactive viewer URL (`--dry-run` to inspect warnings first, `--remove` to delete). See [docs/reference.md#sharing](docs/reference.md#sharing).
 - **Custom HTML templates** — export and restyle `onepager` and `mock` CSS tokens with `cadre templates export DIR`. See [docs/reference.md#templates](docs/reference.md#templates).
-- **Scripts and custom harnesses** — call `cadre` directly without a skill: `cadre prime` prints a concise harness guide, `--json` emits a single JSON object on stdout with NDJSON progress on stderr, and `cadre schema verdict|collab|event|share|bundle` prints JSON Schemas. See [docs/reference.md#the-machine-contract](docs/reference.md#the-machine-contract).
+- **Scripts and custom harnesses** — `cadre prime` prints a concise harness guide, `--json` emits a single JSON object on stdout with NDJSON progress on stderr, and `cadre schema verdict|critique|collab|event|share|bundle` prints JSON Schemas. See [docs/reference.md#the-machine-contract](docs/reference.md#the-machine-contract).
 
 ## Agent skill (recommended)
 
@@ -276,7 +302,7 @@ Ollama Cloud works either via local Ollama after `ollama signin` (`ollama:<model
 cadre skill install
 ```
 
-The embedded `SKILL.md` teaches your agent when a decision is worth a debate, how to frame the question in full, when to confirm before sharing repository files with other vendors, and how to relay the verdict and counterarguments faithfully.
+The embedded `SKILL.md` teaches your agent how to choose a workflow, frame the question, confirm consent before sharing files with vendors and relay the result with its caveats.
 
 `cadre skill install` writes to:
 

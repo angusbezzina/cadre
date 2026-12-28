@@ -7,6 +7,7 @@
 //! metadata is emitted separately with `data-local` so downloaded and shared
 //! artifacts never leak machine paths or local state.
 
+use crate::critique::{render, CritiqueInputs, CritiqueResult};
 use crate::debate::{
     judged_line, AgentRef, ArgumentOut, CounterOut, JudgeOut, Outcome, Status, Verdict,
 };
@@ -709,7 +710,7 @@ pub struct MockBundle {
 pub struct Bundle {
     pub bundle_version: u32,
     pub schema_version: u32,
-    pub kind: String, // "debate" | "onepager" | "mock" | "doc" | "files"
+    pub kind: String, // "debate" | "critique" | "onepager" | "mock" | "doc" | "files"
     pub run: String,
     pub title: String,
     pub file: String,
@@ -732,6 +733,8 @@ pub struct Bundle {
     pub remaining_failures: Vec<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub debate: Option<DebateBundle>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub critique: Option<render::Page>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub onepager: Option<OnePagerBundle>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -770,6 +773,14 @@ pub enum LocalData {
         grounded: bool,
         length: Length,
         context: usize,
+    },
+    Critique {
+        run: String,
+        agents: Vec<String>,
+        lead: String,
+        rounds: u32,
+        grounded: bool,
+        length: Length,
     },
     Collab {
         run: String,
@@ -814,7 +825,7 @@ pub fn local_data_for_debate(run_dir: &Path, run_id: &str) -> Option<LocalData> 
             length: i.length,
             context: i.context.len(),
         }),
-        RunInputs::Collab(_) => None,
+        _ => None,
     }
 }
 
@@ -827,7 +838,7 @@ pub fn local_data_for_collab(opts: &EmitOpts) -> Option<LocalData> {
             lead: i.lead,
             grounded: i.grounded,
         }),
-        RunInputs::Debate(_) => None,
+        _ => None,
     }
 }
 
@@ -1043,6 +1054,73 @@ fn make_ballot(
 }
 
 impl Bundle {
+    pub fn from_critique(
+        r: &CritiqueResult,
+        inp: &CritiqueInputs,
+        dir: &Path,
+        length: Length,
+        for_share: bool,
+    ) -> Bundle {
+        let mut icons = BTreeMap::new();
+        let scrub = render::scrubber(r, inp);
+        let participants = r
+            .participants
+            .iter()
+            .enumerate()
+            .map(|(i, p)| {
+                let mut who = Who {
+                    label: p.label.clone(),
+                    agent: p.agent.clone(),
+                    model: p.model.clone(),
+                    lead: p.agent == r.lead,
+                };
+                scrub(&mut who.agent);
+                if let Some(model) = &mut who.model {
+                    scrub(model);
+                }
+                let name = display_name(&who);
+                BundleParticipant {
+                    label: who.label,
+                    agent: who.agent,
+                    model: who.model,
+                    lead: who.lead,
+                    icon_kind: collect_icon(&mut icons, &name),
+                    color_slot: i % 6 + 1,
+                    display_name: name,
+                    failed: p.failed.as_ref().map(|_| "review unavailable".to_string()),
+                }
+            })
+            .collect();
+        let when = crate::report::run_when(dir);
+        let local_dir = (!for_share).then_some(dir);
+        let title = render::title(r);
+        let (page, remaining_failures) = render::Page::public(r, inp, length);
+        Bundle {
+            bundle_version: BUNDLE_VERSION,
+            schema_version: SCHEMA_VERSION,
+            kind: "critique".into(),
+            run: r.run.clone(),
+            created: when.as_ref().map(|w| w.iso.clone()).unwrap_or_default(),
+            date: when.as_ref().map(|w| w.long.clone()).unwrap_or_default(),
+            when_short: when.map(|w| w.short).unwrap_or_default(),
+            elapsed_secs: None,
+            share_url: crate::share::link(local_dir),
+            gist_url: crate::share::gist_link(local_dir),
+            file: crate::share::slug(&title, &r.run),
+            markdown: page.text(&title, &remaining_failures, true),
+            title,
+            participants,
+            icons,
+            remaining_failures,
+            critique: Some(page),
+            debate: None,
+            onepager: None,
+            mock: None,
+            files: None,
+            process: None,
+        }
+    }
+
     pub fn from_debate(
         run_dir: &Path,
         v: &Verdict,
@@ -1203,6 +1281,7 @@ impl Bundle {
                 ballots,
             }),
             onepager: None,
+            critique: None,
             mock: None,
             files: None,
             process: None,
@@ -1344,6 +1423,7 @@ impl Bundle {
                 content: normalized,
                 brief,
             }),
+            critique: None,
             mock: None,
             files: None,
             process: process_of(opts),
@@ -1413,6 +1493,7 @@ impl Bundle {
             remaining_failures: opts.remaining_failures.clone(),
             debate: None,
             onepager: None,
+            critique: None,
             mock: Some(MockBundle {
                 content: m.clone(),
                 brief,
@@ -1473,6 +1554,13 @@ impl Bundle {
         })?;
         let result: Value = serde_json::from_str(&text)
             .with_context(|| format!("parsing {}", dir.join("result.json").display()))?;
+        if result["kind"] == "critique" {
+            let Some(RunInputs::Critique(inp)) = read_run_inputs(dir) else {
+                return Err(exit(USAGE, "cannot read the critique inputs in run.json"));
+            };
+            let r: CritiqueResult = serde_json::from_value(result)?;
+            return Ok(Bundle::from_critique(&r, &inp, dir, inp.length, for_share));
+        }
         if result["kind"] == "debate" {
             let v: Verdict = serde_json::from_value(result).map_err(|e| {
                 exit(
@@ -1642,6 +1730,19 @@ pub fn schema() -> Value {
             "counts": counts_schema
         }
     });
+    let critique_sections = json!({
+        "type": "array",
+        "items": {
+            "type": "object", "required": ["title", "numbered", "items"],
+            "properties": {
+                "title": str_, "numbered": {"type": "boolean"},
+                "items": {"type": "array", "items": {
+                    "type": "object", "required": ["text"],
+                    "properties": {"text": str_, "notes": strs}
+                }}
+            }
+        }
+    });
     let debate_schema = json!({
         "type": ["object", "null"],
         "properties": {
@@ -1673,7 +1774,7 @@ pub fn schema() -> Value {
         "properties": {
             "bundleVersion": {"const": BUNDLE_VERSION},
             "schemaVersion": {"const": SCHEMA_VERSION},
-            "kind": {"enum": ["debate", "onepager", "mock", "doc", "files"]},
+            "kind": {"enum": ["debate", "onepager", "mock", "doc", "files", "critique"]},
             "run": str_,
             "title": str_,
             "file": str_,
@@ -1688,6 +1789,17 @@ pub fn schema() -> Value {
             "icons": {"type": "object", "additionalProperties": str_},
             "remainingFailures": strs,
             "debate": debate_schema,
+            "critique": {
+                "type": "object",
+                "description": "A consolidated review and optional disclosures. Labels identify participants. Private inputs and raw turns are excluded.",
+                "required": ["length", "assessment", "sections", "history"],
+                "properties": {
+                    "length": {"enum": ["short", "page", "full"]},
+                    "assessment": str_,
+                    "sections": critique_sections,
+                    "history": critique_sections
+                }
+            },
             "onepager": {
                 "type": ["object", "null"],
                 "properties": {

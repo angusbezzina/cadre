@@ -94,7 +94,7 @@ fn debate_names_the_winner_and_its_model() {
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "rebuttal.1"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 8));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 9));
 
     let report = v["files"][0].as_str().expect("a debate lists its report");
     assert!(report.ends_with("out/debate.html"), "{report}");
@@ -1936,7 +1936,7 @@ fn a_brief_alone_makes_a_doc_ranked_fused_converted_and_shown_with_its_provenanc
         String::from_utf8_lossy(&o.stderr)
     );
     let v = stdout_json(&o);
-    assert_eq!(v["schemaVersion"], 8);
+    assert_eq!(v["schemaVersion"], 9);
     assert_eq!(v["recipe"], "doc");
     assert_eq!(v["mode"], "fresh");
     // B: 3+3+3, A: 3+2+2, C: 2+2+1, D: 1+1+1; the top three are fused.
@@ -1981,7 +1981,7 @@ fn a_brief_alone_makes_a_doc_ranked_fused_converted_and_shown_with_its_provenanc
     assert!(ev
         .iter()
         .any(|e| e["type"] == "phase_started" && e["phase"] == "convert"));
-    assert!(ev.iter().all(|e| e["schemaVersion"] == 8));
+    assert!(ev.iter().all(|e| e["schemaVersion"] == 9));
 
     // HTML is the default; the page carries how it was made.
     let page = v["files"][0].as_str().unwrap();
